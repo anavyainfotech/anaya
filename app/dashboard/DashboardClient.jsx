@@ -41,8 +41,7 @@ import {
   Command
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { signOut } from "aws-amplify/auth";
-import { ensureAmplifyConfigured } from "@/lib/amplify/config";
+import { getBackend } from "@/lib/amplify/config";
 import ThoughtLine from "@/components/ThoughtLine";
 import { motion, AnimatePresence } from "framer-motion";
 import InboxView from "./InboxView";
@@ -137,8 +136,8 @@ export default function DashboardClient({ user, existingDomain }) {
 
   const handleSignOut = async () => {
     try {
-      ensureAmplifyConfigured();
-      await signOut();
+
+      await getBackend().auth.signOut();
     } catch {}
     router.push("/login");
     router.refresh();

@@ -18,8 +18,7 @@ import {
   Loader2
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { getCurrentUser } from "aws-amplify/auth";
-import { ensureAmplifyConfigured } from "@/lib/amplify/config";
+import { getBackend } from "@/lib/amplify/config";
 
 const USE_GOALS = [
   {
@@ -75,8 +74,9 @@ export default function OnboardingPage() {
   useEffect(() => {
     async function checkAuth() {
       try {
-        ensureAmplifyConfigured();
-        const user = await getCurrentUser();
+
+        const { data } = await getBackend().auth.getSession();
+        const user = data.session?.user;
         if (!user) {
           router.push("/signup");
           return;

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { getServerUser } from "@/lib/amplify/server";
 
 // CORS headers so client websites embedding widget.js can fetch their live settings
 const corsHeaders = {
@@ -76,6 +77,8 @@ export async function GET(request) {
 // POST: Dashboard saves new widget configuration
 export async function POST(request) {
   try {
+    const user = await getServerUser();
+    if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const body = await request.json();
     const { domain, config } = body;
 
@@ -90,11 +93,12 @@ export async function POST(request) {
 
     // Find and update the domain record with agent_config JSON
     const { rows } = await query(
-      "SELECT id FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
-      [`%${cleanDomain}%`]
+      "SELECT id FROM domains WHERE domain_name = $1 AND user_id = $2 LIMIT 1",
+      [cleanDomain, user.id]
     );
     const existingDomain = rows[0] || null;
 
+    if (!existingDomain) return NextResponse.json({ error: "Domain not found" }, { status: 404 });
     if (existingDomain) {
       await query(
         "UPDATE domains SET agent_config = $1 WHERE id = $2",

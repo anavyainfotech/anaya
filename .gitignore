@@ -38,6 +38,9 @@ __pycache__/
 
 # vercel
 .vercel
+.amplify/
+amplify.local.json
+.secrets/
 
 # typescript
 *.tsbuildinfo

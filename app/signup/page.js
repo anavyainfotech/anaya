@@ -6,8 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { signUp } from "aws-amplify/auth";
-import { ensureAmplifyConfigured } from "@/lib/amplify/config";
+import { getBackend } from "@/lib/amplify/config";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -27,23 +26,14 @@ export default function SignupPage() {
     setSuccessMsg("");
 
     try {
-      ensureAmplifyConfigured();
-      const { isSignUpComplete } = await signUp({
-        username: email,
-        password,
-        options: {
-          userAttributes: {
-            email,
-            name: fullName,
-          },
-        },
-      });
 
-      if (isSignUpComplete) {
+      const { data, error } = await getBackend().auth.signUp.email({ email, password, name: fullName || email.split("@")[0], callbackURL: `${window.location.origin}/onboarding` });
+      if (error) throw error;
+      if (data.session) {
         router.push("/onboarding");
         router.refresh();
       } else {
-        setSuccessMsg("Account created! Please check your email inbox for the verification code before logging in.");
+        setSuccessMsg("Account created! Please check your email inbox for the verification link before logging in.");
         setLoading(false);
       }
     } catch (error) {
@@ -55,14 +45,11 @@ export default function SignupPage() {
   const handleGoogleSignup = async () => {
     setLoading(true);
     setErrorMsg("");
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?flow=signup`,
-      },
-    });
-
-    if (error) {
+    try {
+      const { data, error } = await getBackend().auth.signIn.social({ provider: "google", callbackURL: `${window.location.origin}/onboarding` });
+      if (error) throw error;
+      if (data.url) window.location.assign(data.url);
+    } catch (error) {
       setErrorMsg(error.message);
       setLoading(false);
     }

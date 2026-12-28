@@ -86,7 +86,7 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
 
   // Conversations state (ready for Postgres API integration)
   useEffect(() => {
-    setIsLoading(false);
+    handleResetData();
   }, [connectedDomain]);
 
   // Persist whenever conversations change
@@ -190,8 +190,8 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
   const handleResetData = async () => {
     try {
       setIsLoading(true);
-      const { createClient } = await import("@/lib/supabase/client");
-      const supabase = createClient();
+      const { getBackend } = await import("@/lib/amplify/config");
+      const supabase = getBackend();
       
       let query = supabase
         .from("conversations")
@@ -200,7 +200,7 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
 
       if (connectedDomain) {
         const clean = connectedDomain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-        query = query.or(`domain_name.ilike.%${clean}%,domain_name.is.null`);
+        query = query.eq("domain_name", clean);
       }
 
       const { data: convs, error } = await query;

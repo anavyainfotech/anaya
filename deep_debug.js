@@ -4,7 +4,7 @@ const https = require('https');
 function testChat(label, payload) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(payload);
-    const req = https.request('https://anaya-six.vercel.app/api/chat', {
+    const req = https.request('https://anaya.amplify.app/api/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

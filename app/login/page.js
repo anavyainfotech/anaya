@@ -6,8 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Eye, EyeOff } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { signIn, signInWithRedirect } from "aws-amplify/auth";
-import { ensureAmplifyConfigured } from "@/lib/amplify/config";
+import { getBackend } from "@/lib/amplify/config";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -24,12 +23,10 @@ export default function LoginPage() {
     setErrorMsg("");
 
     try {
-      ensureAmplifyConfigured();
-      const { isSignedIn } = await signIn({
-        username: email,
-        password,
-      });
-      if (isSignedIn) {
+
+      const { data, error } = await getBackend().auth.signIn.email({ email, password });
+      if (error) throw error;
+      if (data.session) {
         router.push("/dashboard");
         router.refresh();
       } else {
@@ -46,8 +43,10 @@ export default function LoginPage() {
     setLoading(true);
     setErrorMsg("");
     try {
-      ensureAmplifyConfigured();
-      await signInWithRedirect({ provider: "Google" });
+
+      const { data, error } = await getBackend().auth.signIn.social({ provider: "google", callbackURL: `${window.location.origin}/dashboard` });
+      if (error) throw error;
+      if (data.url) window.location.assign(data.url);
     } catch (error) {
       setErrorMsg(error?.message || "Google sign in failed");
       setLoading(false);

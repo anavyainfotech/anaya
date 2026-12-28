@@ -9,25 +9,15 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const domain = searchParams.get("domain");
 
-    let sql =
-      "SELECT id, domain_id, url, title, markdown_content, char_count, created_at FROM crawled_pages";
-    const params = [];
-
-    if (domain) {
-      const cleanDomain = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-      const { rows: domRows } = await query(
-        "SELECT id FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
-        [`%${cleanDomain}%`]
-      );
-      if (domRows[0]?.id) {
-        sql += " WHERE domain_id = $1";
-        params.push(domRows[0].id);
-      }
-    }
-
-    sql += " ORDER BY created_at DESC";
-    const { rows: pages } = await query(sql, params);
-
+    const user = await getServerUser();
+    if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const clean = domain?.replace(/^https?:\/\//i, "").replace(/\/$/, "") || null;
+    const { rows: pages } = await query(
+      `SELECT p.id, p.domain_id, p.url, p.title, p.markdown_content, p.char_count, p.created_at
+       FROM crawled_pages p JOIN domains d ON d.id = p.domain_id
+       WHERE d.user_id = $1 AND ($2::text IS NULL OR d.domain_name = $2)
+       ORDER BY p.created_at DESC`, [user.id, clean]
+    );
     return NextResponse.json({ success: true, pages: pages || [] });
   } catch (err) {
     console.error("Knowledge GET API error:", err);
@@ -42,6 +32,7 @@ export async function POST(request) {
     const { type, domain, url, title, content, faqs, filename } = body;
 
     const user = await getServerUser();
+    if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     // 1. Locate or create domain record
     let cleanDomain = (domain || "custom-knowledge").replace(/^https?:\/\//i, "").replace(/\/$/, "");
@@ -61,12 +52,6 @@ export async function POST(request) {
         [cleanDomain, user.id]
       );
       domainRecord = rows[0] || null;
-    } else {
-      const { rows } = await query(
-        "SELECT * FROM domains WHERE domain_name = $1 LIMIT 1",
-        [cleanDomain]
-      );
-      domainRecord = rows[0] || null;
     }
 
     if (!domainRecord) {
@@ -74,7 +59,7 @@ export async function POST(request) {
         `INSERT INTO domains (domain_name, full_url, status, pages_count, user_id)
          VALUES ($1, $2, 'crawled', 1, $3)
          RETURNING *`,
-        [cleanDomain, "https://" + cleanDomain, user?.id || null]
+        [cleanDomain, "https://" + cleanDomain, user.id]
       );
       domainRecord = rows[0] || null;
     }
@@ -211,7 +196,10 @@ export async function DELETE(request) {
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    await query("DELETE FROM crawled_pages WHERE id = $1", [id]);
+    const user = await getServerUser();
+    if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const result = await query("DELETE FROM crawled_pages p USING domains d WHERE p.domain_id = d.id AND p.id = $1 AND d.user_id = $2", [id, user.id]);
+    if (!result.rowCount) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
     return NextResponse.json({ success: true, deletedId: id });
   } catch (err) {

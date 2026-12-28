@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getCurrentUser } from "aws-amplify/auth";
-import { ensureAmplifyConfigured } from "@/lib/amplify/config";
+import { getBackend } from "@/lib/amplify/config";
 import DashboardClient from "./DashboardClient";
 import { Loader2 } from "lucide-react";
 
@@ -16,15 +15,19 @@ export default function DashboardPage() {
   useEffect(() => {
     async function loadUser() {
       try {
-        ensureAmplifyConfigured();
-        const currentUser = await getCurrentUser();
+
+        const { data } = await getBackend().auth.getSession();
+        const currentUser = data.session?.user;
         if (!currentUser) {
           router.push("/login");
           return;
         }
+        const { data: domains } = await getBackend().from("domains").select("*").eq("user_id", currentUser.id).order("created_at", { ascending: false }).limit(1);
+        setInitialDomain(domains?.[0] || null);
         setUser({
-          id: currentUser.userId,
-          email: currentUser.signInDetails?.loginId || currentUser.username,
+          id: currentUser.id,
+          email: currentUser.email,
+          user_metadata: { full_name: currentUser.name },
         });
       } catch {
         router.push("/login");
@@ -44,5 +47,6 @@ export default function DashboardPage() {
     );
   }
 
+  if (!user) return null;
   return <DashboardClient user={user} existingDomain={initialDomain} />;
 }

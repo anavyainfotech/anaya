@@ -153,7 +153,7 @@ export default function WidgetAndAgentView({
   };
 
   // Generate clean embed code
-  const currentHost = typeof window !== "undefined" && window.location.origin ? window.location.origin : "https://anaya-six.vercel.app";
+  const currentHost = typeof window !== "undefined" && window.location.origin ? window.location.origin : "https://anaya.amplify.app";
   const embedCodeSnippet = `<!-- Anaya AI Autonomous Sales Widget -->
 <script
   src="${currentHost}/widget.js"

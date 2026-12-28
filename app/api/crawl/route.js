@@ -11,6 +11,7 @@ export async function POST(request) {
     }
 
     const user = await getServerUser();
+    if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     // Call Crawl4AI microservice
     const crawlerBase = process.env.CRAWLER_API_URL || "http://127.0.0.1:8001";
@@ -35,12 +36,6 @@ export async function POST(request) {
         [crawlData.domain, user.id]
       );
       domainRecord = rows[0] || null;
-    } else {
-      const { rows } = await query(
-        "SELECT * FROM domains WHERE domain_name = $1 LIMIT 1",
-        [crawlData.domain]
-      );
-      domainRecord = rows[0] || null;
     }
 
     if (domainRecord) {
@@ -54,7 +49,7 @@ export async function POST(request) {
         `INSERT INTO domains (domain_name, full_url, status, pages_count, user_id)
          VALUES ($1, $2, 'crawled', $3, $4)
          RETURNING *`,
-        [crawlData.domain, "https://" + crawlData.domain, crawlData.total_crawled, user?.id || null]
+        [crawlData.domain, "https://" + crawlData.domain, crawlData.total_crawled, user.id]
       );
       domainRecord = rows[0] || null;
     }

@@ -121,7 +121,7 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
     const activeSessionId = session_id || `sess_${cleanDomain}_${Date.now()}`;
 
     // 5. LIVE MULTI-WEBSITE PERSISTENCE: Save Conversation & Extract Leads into Postgres
-    let _dbDebug = { step: "init", hasDatabaseUrl: !!process.env.DATABASE_URL };
+    let _dbDebug = { step: "init", hasDatabaseUrl: !!(process.env.AMPLIFY_BACKEND_BRANCH_ARN || process.env.AMPLIFY_BACKEND_URL || process.env.DATABASE_URL) };
     try {
       const { phone, email } = extractLeadInfo(latestUserMessage);
       _dbDebug.step = "extractedLead";
@@ -150,8 +150,8 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
 
       // Upsert into `conversations` table
       const { rows: convRows } = await query(
-        "SELECT id, customer_phone, customer_email, messages FROM conversations WHERE session_id = $1 LIMIT 1",
-        [activeSessionId]
+        "SELECT id, customer_phone, customer_email, messages FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
+        [activeSessionId, domain_id || null]
       );
       const existingConv = convRows[0] || null;
 
@@ -243,7 +243,6 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
       model: result.modelUsed,
       session_id: activeSessionId,
       matchedDocsCount: contextDocs.length,
-      _dbDebug,
     }, { headers: corsHeaders });
   } catch (error) {
     console.error("Chat API Error:", error);
