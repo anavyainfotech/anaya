@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 
 export default function FinalCtaSection() {
   return (
-    <section id="cta" className="w-full bg-white text-stone-900 py-10 sm:py-14 border-t border-stone-200/80 relative overflow-hidden">
+    <section id="cta" className="w-full bg-stone-50 text-stone-900 py-10 sm:py-14 border-t border-stone-200/80 relative overflow-hidden">
       <div className="relative z-10 w-full max-w-[1720px] mx-auto px-5 sm:px-10 lg:px-16 text-center flex flex-col items-center">
         
         <h2 className="text-4xl sm:text-6xl lg:text-7xl font-serif font-medium text-stone-950 tracking-tight leading-[1.08] max-w-4xl">

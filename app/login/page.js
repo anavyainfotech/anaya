@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Eye, EyeOff } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { createClient } from "@/lib/supabase/client";
+import { signIn, signInWithRedirect } from "aws-amplify/auth";
+import { ensureAmplifyConfigured } from "@/lib/amplify/config";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,40 +17,39 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const supabase = createClient();
-
   const handleEmailLogin = async (e) => {
     e.preventDefault();
     if (!email || !password) return;
     setLoading(true);
     setErrorMsg("");
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (error) {
-      setErrorMsg(error.message);
+    try {
+      ensureAmplifyConfigured();
+      const { isSignedIn } = await signIn({
+        username: email,
+        password,
+      });
+      if (isSignedIn) {
+        router.push("/dashboard");
+        router.refresh();
+      } else {
+        setErrorMsg("Additional verification required to sign in.");
+        setLoading(false);
+      }
+    } catch (error) {
+      setErrorMsg(error?.message || "Failed to sign in");
       setLoading(false);
-    } else {
-      router.push("/dashboard");
-      router.refresh();
     }
   };
 
   const handleGoogleLogin = async () => {
     setLoading(true);
     setErrorMsg("");
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-
-    if (error) {
-      setErrorMsg(error.message);
+    try {
+      ensureAmplifyConfigured();
+      await signInWithRedirect({ provider: "Google" });
+    } catch (error) {
+      setErrorMsg(error?.message || "Google sign in failed");
       setLoading(false);
     }
   };

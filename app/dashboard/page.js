@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { getCurrentUser } from "aws-amplify/auth";
+import { ensureAmplifyConfigured } from "@/lib/amplify/config";
 import DashboardClient from "./DashboardClient";
 import { Loader2 } from "lucide-react";
 
@@ -13,38 +14,25 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const supabase = createClient();
-    supabase.auth.getUser().then(async ({ data: { user }, error }) => {
-      if (error || !user) {
-        router.push("/login");
-      } else {
-        // If user hasn't onboarded yet, redirect to onboarding wizard
-        const isOnboarded = user.user_metadata?.onboarded;
-        if (isOnboarded === false) {
-          router.push("/onboarding");
+    async function loadUser() {
+      try {
+        ensureAmplifyConfigured();
+        const currentUser = await getCurrentUser();
+        if (!currentUser) {
+          router.push("/login");
           return;
         }
-
-        // Check if user already has a domain connected in Supabase
-        try {
-          const { data: domains } = await supabase
-            .from("domains")
-            .select("*")
-            .or(`user_id.eq.${user.id},user_id.is.null`)
-            .order("created_at", { ascending: false })
-            .limit(1);
-
-          if (domains && domains.length > 0) {
-            setInitialDomain(domains[0]);
-          }
-        } catch (err) {
-          console.error("Error fetching existing domain:", err);
-        }
-
-        setUser(user);
+        setUser({
+          id: currentUser.userId,
+          email: currentUser.signInDetails?.loginId || currentUser.username,
+        });
+      } catch {
+        router.push("/login");
+      } finally {
         setLoading(false);
       }
-    });
+    }
+    loadUser();
   }, [router]);
 
   if (loading) {

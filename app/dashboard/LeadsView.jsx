@@ -27,61 +27,9 @@ export default function LeadsView({
 }) {
   const [leads, setLeads] = useState(() => []);
 
-  // Sync live leads directly from Supabase with realtime subscription
+  // Leads state (ready for Postgres API integration)
   useEffect(() => {
-    let channel = null;
-
-    async function loadLiveLeads() {
-      try {
-        const { createClient } = await import("@/lib/supabase/client");
-        const supabase = createClient();
-        
-        let query = supabase
-          .from("leads")
-          .select("*")
-          .order("captured_at", { ascending: false });
-
-        if (connectedDomain) {
-          const clean = connectedDomain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-          query = query.ilike("domain_name", `%${clean}%`);
-        }
-
-        const { data: leadData, error } = await query;
-        if (!error && Array.isArray(leadData) && leadData.length > 0) {
-          const formatted = leadData.map(l => ({
-            id: l.id,
-            name: l.name,
-            phone: l.phone || "Not provided",
-            email: l.email || "Not provided",
-            company: l.company || "Website Visitor",
-            status: l.status || "new",
-            estimatedValue: l.estimated_value || "₹0",
-            sourcePage: l.source_page || `https://${connectedDomain}`,
-            notes: l.notes || "Captured via Anaya AI widget.",
-            capturedAt: new Date(l.captured_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          }));
-
-          setLeads(formatted);
-        }
-
-        // Realtime listener for incoming leads
-        channel = supabase
-          .channel("realtime-leads")
-          .on("postgres_changes", { event: "*", schema: "public", table: "leads" }, () => {
-            loadLiveLeads();
-          })
-          .subscribe();
-
-      } catch (err) {
-        console.warn("Supabase realtime lead load note:", err);
-      }
-    }
-
-    loadLiveLeads();
-
-    return () => {
-      if (channel) channel.unsubscribe();
-    };
+    // Placeholder for Postgres /api/leads fetch
   }, [connectedDomain]);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortOrder, setSortOrder] = useState("new"); // "new" | "old"

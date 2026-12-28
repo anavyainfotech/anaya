@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { query } from "@/lib/db";
 
 // CORS headers so client websites embedding widget.js can fetch their live settings
 const corsHeaders = {
@@ -26,15 +26,13 @@ export async function GET(request) {
     }
 
     const cleanDomain = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-    const supabase = await createClient();
 
-    // Query domain config from Supabase
-    const { data: domRecord } = await supabase
-      .from("domains")
-      .select("id, domain_name, agent_config")
-      .ilike("domain_name", `%${cleanDomain}%`)
-      .limit(1)
-      .maybeSingle();
+    // Query domain config from Postgres
+    const { rows } = await query(
+      "SELECT id, domain_name, agent_config FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
+      [`%${cleanDomain}%`]
+    );
+    const domRecord = rows[0] || null;
 
     if (domRecord && domRecord.agent_config) {
       return NextResponse.json(
@@ -89,42 +87,19 @@ export async function POST(request) {
     }
 
     const cleanDomain = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
 
-    // 1. Also update user metadata in Supabase Auth as secondary persistence
-    if (user) {
-      try {
-        await supabase.auth.updateUser({
-          data: {
-            agent_config: config,
-          },
-        });
-      } catch (authErr) {
-        console.warn("User metadata update warning:", authErr);
-      }
-    }
-
-    // 2. Find and update the domain record with agent_config JSON
-    const { data: existingDomain } = await supabase
-      .from("domains")
-      .select("id")
-      .ilike("domain_name", `%${cleanDomain}%`)
-      .limit(1)
-      .maybeSingle();
+    // Find and update the domain record with agent_config JSON
+    const { rows } = await query(
+      "SELECT id FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
+      [`%${cleanDomain}%`]
+    );
+    const existingDomain = rows[0] || null;
 
     if (existingDomain) {
-      const { error: updateErr } = await supabase
-        .from("domains")
-        .update({
-          agent_config: config,
-        })
-        .eq("id", existingDomain.id);
-
-      if (updateErr) {
-        // If agent_config column does not exist yet, we still succeed via Auth metadata
-        console.warn("Domain update fallback:", updateErr.message);
-      }
+      await query(
+        "UPDATE domains SET agent_config = $1 WHERE id = $2",
+        [JSON.stringify(config), existingDomain.id]
+      );
     }
 
     return NextResponse.json(

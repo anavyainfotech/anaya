@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { query } from "@/lib/db";
 
 export async function GET(request) {
   try {
@@ -7,29 +7,23 @@ export async function GET(request) {
     let domain_id = searchParams.get("domain_id");
     let domain = searchParams.get("domain") || "";
 
-    const supabase = await createClient();
-
     if (!domain_id && domain) {
       const clean = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-      const { data: domRecord } = await supabase
-        .from("domains")
-        .select("id, domain_name")
-        .ilike("domain_name", `%${clean}%`)
-        .limit(1)
-        .maybeSingle();
-
-      if (domRecord?.id) {
-        domain_id = domRecord.id;
+      const { rows } = await query(
+        "SELECT id, domain_name FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
+        [`%${clean}%`]
+      );
+      if (rows[0]?.id) {
+        domain_id = rows[0].id;
       }
     }
 
     if (domain_id) {
       // Fetch crawled pages or product titles for this website
-      const { data: pages } = await supabase
-        .from("crawled_pages")
-        .select("title, url")
-        .eq("domain_id", domain_id)
-        .limit(8);
+      const { rows: pages } = await query(
+        "SELECT title, url FROM crawled_pages WHERE domain_id = $1 LIMIT 8",
+        [domain_id]
+      );
 
       if (pages && pages.length > 0) {
         // Clean titles to create personalized smart suggestions

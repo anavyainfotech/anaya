@@ -18,7 +18,8 @@ import {
   Loader2
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { createClient } from "@/lib/supabase/client";
+import { getCurrentUser } from "aws-amplify/auth";
+import { ensureAmplifyConfigured } from "@/lib/amplify/config";
 
 const USE_GOALS = [
   {
@@ -62,7 +63,6 @@ const PRESET_COLORS = [
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const supabase = createClient();
   const [step, setStep] = useState(1);
   const [loadingAuth, setLoadingAuth] = useState(true);
 
@@ -73,14 +73,21 @@ export default function OnboardingPage() {
   const [isFinishing, setIsFinishing] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user }, error }) => {
-      if (error || !user) {
-        router.push("/signup");
-      } else {
+    async function checkAuth() {
+      try {
+        ensureAmplifyConfigured();
+        const user = await getCurrentUser();
+        if (!user) {
+          router.push("/signup");
+          return;
+        }
         setLoadingAuth(false);
+      } catch {
+        router.push("/signup");
       }
-    });
-  }, [router, supabase]);
+    }
+    checkAuth();
+  }, [router]);
 
   const handleNext = async () => {
     if (step < 3) {
@@ -97,18 +104,6 @@ export default function OnboardingPage() {
 
       if (typeof window !== "undefined") {
         localStorage.setItem("anaya_agent_config", JSON.stringify(agentConfig));
-      }
-
-      // Persist onboarding status in Supabase user metadata
-      try {
-        await supabase.auth.updateUser({
-          data: {
-            onboarded: true,
-            agent_config: agentConfig,
-          },
-        });
-      } catch (err) {
-        console.error("Failed to update user onboarding metadata", err);
       }
 
       setTimeout(() => {

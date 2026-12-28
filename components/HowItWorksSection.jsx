@@ -15,7 +15,7 @@ export default function HowItWorksSection() {
   };
 
   return (
-    <section id="how-it-works" className="w-full bg-white text-stone-900 py-8 sm:py-12 border-t border-stone-200/80 relative overflow-hidden">
+    <section id="how-it-works" className="w-full bg-stone-50 text-stone-900 py-8 sm:py-12 border-t border-stone-200/80 relative overflow-hidden">
       <div className="relative z-10 w-full max-w-[1720px] mx-auto px-5 sm:px-10 lg:px-16">
         
         {/* Section Header */}

@@ -17,7 +17,7 @@
   --color-primary-dark: var(--primary-dark);
   --color-primary-light: var(--primary-light);
   --font-sans: var(--font-poppins), sans-serif;
-  --font-serif: var(--font-newsreader), Georgia, serif;
+  --font-serif: var(--font-poppins), sans-serif;
   --spacing-8xl: 90rem;
 }
 
@@ -27,12 +27,12 @@ body {
   font-family: var(--font-poppins), sans-serif;
 }
 
-/* Headings default to Newsreader serif style except when font-sans or poppins is explicitly set */
-h1:not(.font-sans):not([class*="font-sans"]), 
-h2:not(.font-sans):not([class*="font-sans"]), 
-h3:not(.font-sans):not([class*="font-sans"]), 
+/* Headings use Poppins font */
+h1, 
+h2, 
+h3, 
 .font-heading {
-  font-family: var(--font-newsreader), Georgia, serif;
+  font-family: var(--font-poppins), sans-serif;
   letter-spacing: -0.02em;
 }
 

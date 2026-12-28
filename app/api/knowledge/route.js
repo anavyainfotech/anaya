@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { query } from "@/lib/db";
+import { getServerUser } from "@/lib/amplify/server";
 import { generateEmbedding } from "@/lib/gemini";
 
 // GET: Fetch all crawled and manually added knowledge items
@@ -8,31 +9,24 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const domain = searchParams.get("domain");
 
-    const supabase = await createClient();
-
-    let query = supabase
-      .from("crawled_pages")
-      .select("id, domain_id, url, title, markdown_content, char_count, created_at")
-      .order("created_at", { ascending: false });
+    let sql =
+      "SELECT id, domain_id, url, title, markdown_content, char_count, created_at FROM crawled_pages";
+    const params = [];
 
     if (domain) {
-      // Find matching domain record
       const cleanDomain = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-      const { data: domRecord } = await supabase
-        .from("domains")
-        .select("id")
-        .ilike("domain_name", `%${cleanDomain}%`)
-        .maybeSingle();
-
-      if (domRecord?.id) {
-        query = query.eq("domain_id", domRecord.id);
+      const { rows: domRows } = await query(
+        "SELECT id FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
+        [`%${cleanDomain}%`]
+      );
+      if (domRows[0]?.id) {
+        sql += " WHERE domain_id = $1";
+        params.push(domRows[0].id);
       }
     }
 
-    const { data: pages, error } = await query;
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    sql += " ORDER BY created_at DESC";
+    const { rows: pages } = await query(sql, params);
 
     return NextResponse.json({ success: true, pages: pages || [] });
   } catch (err) {
@@ -47,8 +41,7 @@ export async function POST(request) {
     const body = await request.json();
     const { type, domain, url, title, content, faqs, filename } = body;
 
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getServerUser();
 
     // 1. Locate or create domain record
     let cleanDomain = (domain || "custom-knowledge").replace(/^https?:\/\//i, "").replace(/\/$/, "");
@@ -62,29 +55,28 @@ export async function POST(request) {
     }
 
     let domainRecord = null;
-    let query = supabase.from("domains").select("*").eq("domain_name", cleanDomain);
     if (user?.id) {
-      query = query.eq("user_id", user.id);
-    }
-    const { data: existingDomain } = await query.maybeSingle();
-
-    if (existingDomain) {
-      domainRecord = existingDomain;
+      const { rows } = await query(
+        "SELECT * FROM domains WHERE domain_name = $1 AND user_id = $2 LIMIT 1",
+        [cleanDomain, user.id]
+      );
+      domainRecord = rows[0] || null;
     } else {
-      const insertPayload = {
-        domain_name: cleanDomain,
-        full_url: "https://" + cleanDomain,
-        status: "crawled",
-        pages_count: 1,
-      };
-      if (user?.id) insertPayload.user_id = user.id;
+      const { rows } = await query(
+        "SELECT * FROM domains WHERE domain_name = $1 LIMIT 1",
+        [cleanDomain]
+      );
+      domainRecord = rows[0] || null;
+    }
 
-      const { data: newDom } = await supabase
-        .from("domains")
-        .insert(insertPayload)
-        .select()
-        .single();
-      domainRecord = newDom;
+    if (!domainRecord) {
+      const { rows } = await query(
+        `INSERT INTO domains (domain_name, full_url, status, pages_count, user_id)
+         VALUES ($1, $2, 'crawled', 1, $3)
+         RETURNING *`,
+        [cleanDomain, "https://" + cleanDomain, user?.id || null]
+      );
+      domainRecord = rows[0] || null;
     }
 
     // 2. Handle specific entity types
@@ -95,7 +87,8 @@ export async function POST(request) {
       const targetUrl = url.trim();
       let crawlResult = null;
       try {
-        const crawlResponse = await fetch("http://127.0.0.1:8001/crawl", {
+        const crawlerBase = process.env.CRAWLER_API_URL || "http://127.0.0.1:8001";
+        const crawlResponse = await fetch(`${crawlerBase}/crawl`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: targetUrl, max_pages: 5 }),
@@ -166,31 +159,34 @@ export async function POST(request) {
           console.error("Vector generation failed:", embedErr);
         }
 
-        const payload = {
-          domain_id: domainRecord?.id,
-          url: item.url,
-          title: item.title,
-          markdown_content: item.markdown_content,
-          char_count: item.char_count,
-        };
+        const vectorLiteral = vector ? `[${vector.join(",")}]` : null;
 
-        // If embedding vector column is supported
-        if (vector) {
-          payload.embedding = vector;
-        }
-
-        const { data: savedRecord, error: saveErr } = await supabase
-          .from("crawled_pages")
-          .insert(payload)
-          .select()
-          .single();
-
-        if (saveErr) {
+        try {
+          const { rows } = await query(
+            `INSERT INTO crawled_pages (domain_id, url, title, markdown_content, char_count, embedding)
+             VALUES ($1, $2, $3, $4, $5, $6::vector)
+             RETURNING *`,
+            [
+              domainRecord?.id || null,
+              item.url,
+              item.title,
+              item.markdown_content,
+              item.char_count,
+              vectorLiteral,
+            ]
+          );
+          return rows[0];
+        } catch (saveErr) {
           console.error("Page insert error:", saveErr);
-          // Return payload with local id fallback
-          return { ...payload, id: `kb-${Date.now()}` };
+          return {
+            id: `kb-${Date.now()}`,
+            domain_id: domainRecord?.id || null,
+            url: item.url,
+            title: item.title,
+            markdown_content: item.markdown_content,
+            char_count: item.char_count,
+          };
         }
-        return savedRecord;
       })
     );
 
@@ -215,15 +211,7 @@ export async function DELETE(request) {
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    const supabase = await createClient();
-    const { error } = await supabase
-      .from("crawled_pages")
-      .delete()
-      .eq("id", id);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    await query("DELETE FROM crawled_pages WHERE id = $1", [id]);
 
     return NextResponse.json({ success: true, deletedId: id });
   } catch (err) {

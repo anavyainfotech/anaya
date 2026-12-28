@@ -1,7 +1,5 @@
 import Navbar from "@/components/Navbar";
-import Image from "next/image";
 import { ArrowRight } from "lucide-react";
-import AboutAnayaSection from "@/components/AboutAnayaSection";
 import UseCasesSection from "@/components/UseCasesSection";
 import HowItWorksSection from "@/components/HowItWorksSection";
 import IntegrationsSection from "@/components/IntegrationsSection";
@@ -9,6 +7,7 @@ import ComparisonSection from "@/components/ComparisonSection";
 import FaqSection from "@/components/FaqSection";
 import FinalCtaSection from "@/components/FinalCtaSection";
 import Footer from "@/components/Footer";
+import HeroBackground from "@/components/HeroBackground";
 
 export default function Home() {
   return (
@@ -17,11 +16,10 @@ export default function Home() {
       <Navbar />
 
       {/* Main Hero Section */}
-      <main className="flex-1 w-full max-w-[1720px] mx-auto px-5 sm:px-10 lg:px-16 pt-24 sm:pt-28 lg:pt-32 pb-2 sm:pb-4 flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-          
-          {/* LEFT COLUMN: Hero Content */}
-          <div className="lg:col-span-7 flex flex-col items-start text-left">
+      <div className="relative w-full">
+        <HeroBackground />
+        <main className="relative z-10 flex-1 w-full max-w-[1720px] mx-auto px-5 sm:px-10 lg:px-16 pt-28 sm:pt-32 lg:pt-36 pb-10 sm:pb-14 flex items-center justify-center">
+        <div className="w-full max-w-6xl mx-auto flex flex-col items-center text-center">
 
             {/* Subtle Eyebrow Badge */}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-stone-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.03)] text-stone-700 text-[12px] font-medium mb-4 sm:mb-5">
@@ -30,13 +28,13 @@ export default function Home() {
             </div>
 
             {/* Responsive H1 Headline */}
-            <h1 className="text-4xl sm:text-6xl md:text-7xl xl:text-[84px] font-serif font-medium text-stone-950 leading-[1.12] sm:leading-[1.08] tracking-tight">
+            <h1 className="text-4xl sm:text-6xl md:text-7xl xl:text-[84px] font-medium text-stone-950 leading-[1.12] sm:leading-[1.08] tracking-tight">
               <span className="block">Turn visitors</span>
               <span className="block">into paying customers</span>
             </h1>
 
             {/* Responsive Subtitle */}
-            <p className="mt-3.5 sm:mt-5 text-stone-600 text-[14.5px] sm:text-lg lg:text-xl font-sans max-w-xl font-normal leading-relaxed">
+            <p className="mt-3.5 sm:mt-5 text-stone-600 text-[14.5px] sm:text-lg lg:text-xl font-sans max-w-2xl font-normal leading-relaxed">
               Anaya crawls your website in seconds, learns your entire product catalog, and closes high-intent sales on autopilot.
             </p>
 
@@ -57,7 +55,7 @@ export default function Home() {
             </div>
 
             {/* Dot Separated Trust Labels */}
-            <div className="mt-4 sm:mt-5 flex flex-wrap items-center gap-2 sm:gap-2.5 text-[11px] sm:text-xs text-stone-500 font-medium font-sans">
+            <div className="mt-4 sm:mt-5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 text-[11px] sm:text-xs text-stone-500 font-medium font-sans">
               <span>No sign up required</span>
               <span className="text-stone-300">•</span>
               <span>No coding required</span>
@@ -65,44 +63,33 @@ export default function Home() {
               <span>WordPress, Shopify & React</span>
             </div>
 
-          </div>
-
-          {/* RIGHT COLUMN: Clean Frameless Rounded-MD Image */}
-          <div className="hidden lg:flex lg:col-span-5 justify-end relative">
-            <div className="relative w-full max-w-[420px] xl:max-w-[460px] aspect-[4/5] rounded-md overflow-hidden shadow-lg bg-amber-100">
-              <Image
-                src="/hero-person.jpg"
-                alt="Happy customer with Anaya"
-                fill
-                priority
-                className="object-cover object-center"
-              />
-            </div>
-          </div>
-
         </div>
       </main>
-
-      {/* About Section */}
-      <AboutAnayaSection />
+      </div>
 
       {/* 3 Dedicated Use Cases Section */}
       <UseCasesSection />
 
       {/* How It Works Section */}
-      <HowItWorksSection />
+      <div className="bg-stone-50">
+        <HowItWorksSection />
+      </div>
 
       {/* Universal Integrations Section */}
       <IntegrationsSection />
 
       {/* Comparison & ROI Section */}
-      <ComparisonSection />
+      <div className="bg-stone-50">
+        <ComparisonSection />
+      </div>
 
       {/* Frequently Asked Questions */}
       <FaqSection />
 
       {/* High-Impact Final CTA with Search Bar */}
-      <FinalCtaSection />
+      <div className="bg-stone-50">
+        <FinalCtaSection />
+      </div>
 
       {/* Sleek Minimal Footer */}
       <Footer />

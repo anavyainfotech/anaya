@@ -84,81 +84,9 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
     }
   };
 
-  // Sync live conversations directly from Supabase with realtime subscription
+  // Conversations state (ready for Postgres API integration)
   useEffect(() => {
-    let channel = null;
-
-    async function loadLiveConversations() {
-      try {
-        setIsLoading(true);
-        const { createClient } = await import("@/lib/supabase/client");
-        const supabase = createClient();
-        
-        let query = supabase
-          .from("conversations")
-          .select("*")
-          .order("updated_at", { ascending: false });
-
-        if (connectedDomain) {
-          const clean = connectedDomain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-          // Support both domain matches, demo page conversations, and unassigned sessions
-          query = query.or(`domain_name.ilike.%${clean}%,domain_name.ilike.%anaya-six%,domain_name.is.null`);
-        }
-
-        const { data: convs, error } = await query;
-        if (!error && Array.isArray(convs)) {
-          const formatted = convs.map(c => ({
-            id: c.id,
-            customer: {
-              name: c.customer_name || "Store Visitor",
-              phone: c.customer_phone || "Not provided",
-              email: c.customer_email || "Not provided",
-              location: c.location || "Online Visitor"
-            },
-            status: c.status || "active",
-            handlingMode: c.handling_mode || "ai",
-            channel: c.domain_name || "Website Widget",
-            pageVisited: c.page_visited || `https://${connectedDomain || "store"}`,
-            timestamp: new Date(c.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            unread: c.unread ?? true,
-            messages: Array.isArray(c.messages) ? c.messages : []
-          }));
-
-          setConversations(formatted);
-          setSelectedId(prev => (prev && formatted.some(f => f.id === prev)) ? prev : formatted[0]?.id || "");
-        }
-      } catch (err) {
-        console.warn("Supabase realtime load note:", err);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
-    loadLiveConversations();
-
-    // Setup realtime subscription
-    (async () => {
-      try {
-        const { createClient } = await import("@/lib/supabase/client");
-        const supabase = createClient();
-        channel = supabase
-          .channel("realtime-conversations")
-          .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => {
-            loadLiveConversations();
-          })
-          .subscribe();
-      } catch (_) {}
-    })();
-
-    // Polling fallback every 3 seconds to guarantee instant appearance even if websocket drops
-    const pollInterval = setInterval(() => {
-      loadLiveConversations();
-    }, 3000);
-
-    return () => {
-      if (channel) channel.unsubscribe();
-      clearInterval(pollInterval);
-    };
+    setIsLoading(false);
   }, [connectedDomain]);
 
   // Persist whenever conversations change

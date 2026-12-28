@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { createClient } from "@/lib/supabase/client";
+import { signUp } from "aws-amplify/auth";
+import { ensureAmplifyConfigured } from "@/lib/amplify/config";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -18,8 +19,6 @@ export default function SignupPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
-  const supabase = createClient();
-
   const handleEmailSignup = async (e) => {
     e.preventDefault();
     if (!email || !password) return;
@@ -27,34 +26,29 @@ export default function SignupPage() {
     setErrorMsg("");
     setSuccessMsg("");
 
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
+    try {
+      ensureAmplifyConfigured();
+      const { isSignUpComplete } = await signUp({
+        username: email,
+        password,
+        options: {
+          userAttributes: {
+            email,
+            name: fullName,
+          },
         },
-        emailRedirectTo: `${window.location.origin}/auth/callback?flow=signup`,
-      },
-    });
+      });
 
-    if (error) {
-      setErrorMsg(error.message);
-      setLoading(false);
-    } else {
-      if (data?.session) {
-        // Tag user as new signup
-        try {
-          await supabase.auth.updateUser({
-            data: { onboarded: false }
-          });
-        } catch (_) {}
+      if (isSignUpComplete) {
         router.push("/onboarding");
         router.refresh();
       } else {
-        setSuccessMsg("Account successfully created! Please check your email inbox to confirm your account before logging in.");
+        setSuccessMsg("Account created! Please check your email inbox for the verification code before logging in.");
         setLoading(false);
       }
+    } catch (error) {
+      setErrorMsg(error?.message || "Failed to sign up");
+      setLoading(false);
     }
   };
 

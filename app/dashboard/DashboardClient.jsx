@@ -41,7 +41,8 @@ import {
   Command
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
-import { createClient } from "@/lib/supabase/client";
+import { signOut } from "aws-amplify/auth";
+import { ensureAmplifyConfigured } from "@/lib/amplify/config";
 import ThoughtLine from "@/components/ThoughtLine";
 import { motion, AnimatePresence } from "framer-motion";
 import InboxView from "./InboxView";
@@ -51,7 +52,6 @@ import WidgetAndAgentView from "./WidgetAndAgentView";
 
 export default function DashboardClient({ user, existingDomain }) {
   const router = useRouter();
-  const supabase = createClient();
 
   // If user already has a domain connected, go directly to live dashboard
   const hasExisting = Boolean(existingDomain && existingDomain.domain_name);
@@ -103,55 +103,12 @@ export default function DashboardClient({ user, existingDomain }) {
   const [totalConversationsCount, setTotalConversationsCount] = useState(0);
   const [totalLeadsCount, setTotalLeadsCount] = useState(0);
 
-  // Sync live stats from Supabase
+  // Stats will be loaded from Postgres API routes
   useEffect(() => {
-    async function loadStats() {
-      try {
-        const cleanDomain = (connectedDomain || "anavyainfotech.com").replace(/^https?:\/\//i, "").replace(/\/$/, "");
-        const [convRes, leadsRes] = await Promise.all([
-          supabase
-            .from("conversations")
-            .select("id, unread", { count: "exact" })
-            .or(`domain_name.ilike.%${cleanDomain}%,domain_name.ilike.%anaya-six%,domain_name.is.null`),
-          supabase
-            .from("leads")
-            .select("id, status", { count: "exact" })
-            .or(`domain_name.ilike.%${cleanDomain}%,domain_name.ilike.%anaya-six%,domain_name.is.null`)
-        ]);
-
-        if (convRes.data) {
-          setTotalConversationsCount(convRes.count || convRes.data.length);
-          const unread = convRes.data.filter(c => c.unread).length;
-          setUnreadInboxCount(unread);
-        }
-
-        if (leadsRes.data) {
-          setTotalLeadsCount(leadsRes.count || leadsRes.data.length);
-          const newLeads = leadsRes.data.filter(l => l.status === "new").length;
-          setNewLeadsCount(newLeads);
-        }
-      } catch (err) {
-        console.warn("Error loading dashboard stats:", err);
-      }
-    }
-
-    loadStats();
-
-    // Subscribe to realtime changes
-    const convSub = supabase
-      .channel("dashboard-stat-convs")
-      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, loadStats)
-      .subscribe();
-
-    const leadsSub = supabase
-      .channel("dashboard-stat-leads")
-      .on("postgres_changes", { event: "*", schema: "public", table: "leads" }, loadStats)
-      .subscribe();
-
-    return () => {
-      convSub.unsubscribe();
-      leadsSub.unsubscribe();
-    };
+    setTotalConversationsCount(0);
+    setUnreadInboxCount(0);
+    setTotalLeadsCount(0);
+    setNewLeadsCount(0);
   }, [connectedDomain]);
 
   // Clean up any lingering widget instances if previously loaded
@@ -179,7 +136,10 @@ export default function DashboardClient({ user, existingDomain }) {
   };
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
+    try {
+      ensureAmplifyConfigured();
+      await signOut();
+    } catch {}
     router.push("/login");
     router.refresh();
   };

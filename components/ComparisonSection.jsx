@@ -30,7 +30,7 @@ const COMPARISONS = [
 
 export default function ComparisonSection() {
   return (
-    <section id="comparison" className="w-full max-w-[1720px] mx-auto px-5 sm:px-10 lg:px-16 py-6 sm:py-8 border-t border-stone-200/60 bg-white">
+    <section id="comparison" className="w-full max-w-[1720px] mx-auto px-5 sm:px-10 lg:px-16 py-6 sm:py-8 border-t border-stone-200/60 bg-stone-50">
       
       {/* Section Header */}
       <div className="max-w-3xl mb-6 sm:mb-8 text-left">
