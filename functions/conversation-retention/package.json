@@ -1,0 +1,10 @@
+{
+  "name": "anaya-conversation-retention",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-amplifygen3/backend-client-js": "1.0.0",
+    "@aws-sdk/credential-providers": "3.1197.0"
+  }
+}

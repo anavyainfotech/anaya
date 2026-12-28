@@ -279,7 +279,45 @@
   `;
   document.head.appendChild(styleTag);
 
-  // Chat Conversation State (Maintains full history across turns)
+  // Conversation sessions expire after seven days of inactivity.
+  const sessionRetentionMs = 7 * 24 * 60 * 60 * 1000;
+  const visitorStorageKey = `anaya_visitor_session_${targetDomain}`;
+  let visitorSessionId = null;
+  let lastActivity = 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(visitorStorageKey) || "null");
+    if (saved?.id && Number.isFinite(saved.lastActivity)) {
+      visitorSessionId = saved.id;
+      lastActivity = saved.lastActivity;
+    }
+    if (!visitorSessionId) {
+      const legacyId = localStorage.getItem("anaya_visitor_session_id");
+      if (legacyId) {
+        // The server verifies whether this older session is still within retention.
+        visitorSessionId = legacyId;
+        lastActivity = Date.now();
+      }
+    }
+    localStorage.removeItem("anaya_visitor_session_id");
+  } catch (_) {}
+
+  function rememberSession(id) {
+    visitorSessionId = id;
+    lastActivity = Date.now();
+    try {
+      localStorage.setItem(visitorStorageKey, JSON.stringify({ id, lastActivity }));
+    } catch (_) {}
+  }
+
+  function resetHistory() {
+    conversationHistory.splice(0, conversationHistory.length, {
+      role: "assistant", content: `Hi there! I am ${agentName}. How can I help you today?`
+    });
+    messagesList.replaceChildren();
+    addMessage("assistant", conversationHistory[0].content);
+  }
+
+  // Chat conversation state
   const conversationHistory = [
     { role: "assistant", content: `Hi there! I am ${agentName}. How can I help you today?` }
   ];
@@ -477,7 +515,13 @@
   // Handle User Message Submission
   async function handleUserSubmit(query) {
     if (!query) return;
-    console.log("[Anaya Widget] Submitting message:", query, "to", apiBase + "/api/chat");
+    if (!visitorSessionId || Date.now() - lastActivity >= sessionRetentionMs) {
+      if (visitorSessionId) resetHistory();
+      const nonce = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+      rememberSession(`sess_${nonce}_${Date.now()}`);
+    } else {
+      rememberSession(visitorSessionId);
+    }
 
     const input = document.getElementById("anaya-chat-input");
     if (input) input.value = "";
@@ -512,13 +556,6 @@
     messagesList.appendChild(typingRow);
     messagesList.scrollTop = messagesList.scrollHeight;
 
-    // Persistent Session Token for this visitor
-    let visitorSessionId = localStorage.getItem("anaya_visitor_session_id");
-    if (!visitorSessionId) {
-      visitorSessionId = "sess_" + Math.random().toString(36).substring(2, 9) + "_" + Date.now();
-      localStorage.setItem("anaya_visitor_session_id", visitorSessionId);
-    }
-
     try {
       const res = await fetch(`${apiBase}/api/chat`, {
         method: "POST",
@@ -532,11 +569,15 @@
           page_visited: window.location.href
         })
       });
-      console.log("[Anaya Widget] Response status:", res.status);
       const data = await res.json();
-      console.log("[Anaya Widget] Response data:", data);
       typingRow.remove();
       if (data.reply) {
+        if (data.session_id && data.session_id !== visitorSessionId) {
+          resetHistory();
+          addMessage("user", query);
+          conversationHistory.push({ role: "user", content: query });
+        }
+        rememberSession(data.session_id || visitorSessionId);
         addMessage("assistant", data.reply);
         conversationHistory.push({ role: "assistant", content: data.reply });
       } else {

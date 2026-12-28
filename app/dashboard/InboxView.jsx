@@ -29,7 +29,6 @@ import {
 const getBaseConversations = (domainName = "anavyainfotech.com", agent = "Anaya") => [];
 
 export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656", connectedDomain = "anavyainfotech.com", domainId = null }) {
-  const storageKey = `anaya_inbox_${connectedDomain || "default"}`;
   const [conversations, setConversations] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedId, setSelectedId] = useState("");
@@ -86,16 +85,15 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
 
   // Conversations state (ready for Postgres API integration)
   useEffect(() => {
+    try {
+      // Remove legacy persistent browser copies of conversation transcripts.
+      Object.keys(localStorage).filter(key => key.startsWith("anaya_inbox_")).forEach(key => localStorage.removeItem(key));
+    } catch (_) {}
     handleResetData();
   }, [connectedDomain]);
 
-  // Persist whenever conversations change
-  const updateConversations = (newConvs) => {
-    setConversations(newConvs);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(newConvs));
-    } catch (_) {}
-  };
+  // Conversation transcripts stay in memory while the Inbox is open.
+  const updateConversations = (newConvs) => setConversations(newConvs);
 
   // Active selected conversation
   const activeConv = conversations.find((c) => c.id === selectedId) || conversations[0];

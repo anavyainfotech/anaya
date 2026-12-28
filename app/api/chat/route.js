@@ -55,6 +55,20 @@ export async function POST(request) {
       }
     }
 
+    const newSessionId = () => `sess_${crypto.randomUUID()}_${Date.now()}`;
+    let activeSessionId = session_id || newSessionId();
+    if (session_id) {
+      const { rows } = await query(
+        "SELECT updated_at > NOW() - INTERVAL '7 days' AS retained FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
+        [session_id, domain_id || null]
+      );
+      // A previously expired or removed session cannot restore its history from the browser.
+      if (!rows[0]?.retained) {
+        if (rows[0] || messages.length > 2) activeSessionId = newSessionId();
+        messages = [messages[messages.length - 1]];
+      }
+    }
+
     let contextDocs = [];
 
     // 2. Semantic Search using pgvector if domain_id is provided
@@ -118,7 +132,6 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
     });
 
     const aiReply = result.text;
-    const activeSessionId = session_id || `sess_${cleanDomain}_${Date.now()}`;
 
     // 5. LIVE MULTI-WEBSITE PERSISTENCE: Save Conversation & Extract Leads into Postgres
     let _dbDebug = { step: "init", hasDatabaseUrl: !!(process.env.AMPLIFY_BACKEND_BRANCH_ARN || process.env.AMPLIFY_BACKEND_URL || process.env.DATABASE_URL) };
@@ -130,7 +143,7 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
       _dbDebug.domain_id = domain_id || null;
 
       // Build message log formatted for dashboard
-      const formattedLog = messages.map((m, idx) => ({
+      let formattedLog = messages.map((m, idx) => ({
         id: `msg-${Date.now()}-${idx}`,
         sender: m.role === "user" ? "customer" : "ai",
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -150,10 +163,14 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
 
       // Upsert into `conversations` table
       const { rows: convRows } = await query(
-        "SELECT id, customer_phone, customer_email, messages FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
+        "SELECT id, customer_phone, customer_email, messages, updated_at > NOW() - INTERVAL '7 days' AS retained FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
         [activeSessionId, domain_id || null]
       );
-      const existingConv = convRows[0] || null;
+      const existingConv = convRows[0]?.retained ? convRows[0] : null;
+      if (convRows[0] && !existingConv) {
+        activeSessionId = newSessionId();
+        formattedLog = formattedLog.slice(-2);
+      }
 
       _dbDebug.step = "lookupDone";
       _dbDebug.existingConvId = existingConv?.id || null;
@@ -172,7 +189,7 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
                customer_name = $5,
                unread = true,
                updated_at = NOW()
-           WHERE id = $6
+           WHERE id = $6 AND updated_at > NOW() - INTERVAL '7 days'
            RETURNING *`,
           [
             JSON.stringify(formattedLog),
@@ -185,8 +202,13 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
         );
         _dbDebug.step = "updateDone";
         _dbDebug.updateSuccess = !!updatedRows[0];
-        convRecord = updatedRows[0] || existingConv;
-      } else {
+        convRecord = updatedRows[0] || null;
+        if (!convRecord) {
+          activeSessionId = newSessionId();
+          formattedLog = formattedLog.slice(-2);
+        }
+      }
+      if (!convRecord) {
         _dbDebug.step = "inserting";
         const { rows: insertedRows } = await query(
           `INSERT INTO conversations
