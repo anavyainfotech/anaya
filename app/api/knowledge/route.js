@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getServerUser } from "@/lib/amplify/server";
 import { generateEmbedding } from "@/lib/gemini";
+import { crawlWebsite } from "@/lib/crawler";
 
 // GET: Fetch all crawled and manually added knowledge items
 export async function GET(request) {
@@ -29,20 +30,18 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { type, domain, url, title, content, faqs, filename } = body;
+    const { type, domain, url, title, content, faqs, filename, max_pages } = body;
 
     const user = await getServerUser();
     if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     // 1. Locate or create domain record
     let cleanDomain = (domain || "custom-knowledge").replace(/^https?:\/\//i, "").replace(/\/$/, "");
-    if (url) {
-      try {
-        const parsed = new URL(url.startsWith("http") ? url : `https://${url}`);
-        cleanDomain = parsed.hostname;
-      } catch (e) {
-        // fallback
-      }
+    // Crawl before creating records so failed fetches cannot create indexed placeholders.
+    let crawlResult = null;
+    if (type === "website") {
+      if (typeof url !== "string" || !url.trim()) return NextResponse.json({ error: "Website URL is required" }, { status: 400 });
+      crawlResult = await crawlWebsite(url, Math.min(10, Math.max(1, Number(max_pages) || 5)));
     }
 
     let domainRecord = null;
@@ -68,39 +67,12 @@ export async function POST(request) {
     let itemsToInsert = [];
 
     if (type === "website") {
-      // Direct call to Crawl4AI service
-      const targetUrl = url.trim();
-      let crawlResult = null;
-      try {
-        const crawlerBase = process.env.CRAWLER_API_URL || "http://127.0.0.1:8001";
-        const crawlResponse = await fetch(`${crawlerBase}/crawl`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: targetUrl, max_pages: 5 }),
-        });
-        if (crawlResponse.ok) {
-          crawlResult = await crawlResponse.json();
-        }
-      } catch (crawlerErr) {
-        console.warn("Crawler microservice fetch failed, creating manual indexed entry:", crawlerErr);
-      }
-
-      if (crawlResult && crawlResult.pages && crawlResult.pages.length > 0) {
-        itemsToInsert = crawlResult.pages.map((p) => ({
-          url: p.url,
-          title: p.title || p.url,
-          markdown_content: p.markdown || "",
-          char_count: p.char_count || p.markdown?.length || 0,
-        }));
-      } else {
-        // Fallback single website entry
-        itemsToInsert = [{
-          url: targetUrl.startsWith("http") ? targetUrl : `https://${targetUrl}`,
-          title: title || targetUrl,
-          markdown_content: content || `Crawled data from ${targetUrl}`,
-          char_count: (content || "").length,
-        }];
-      }
+      itemsToInsert = crawlResult.pages.map((p) => ({
+        url: p.url,
+        title: p.title || p.url,
+        markdown_content: p.markdown,
+        char_count: p.char_count,
+      }));
     } else if (type === "file") {
       const maxCharLimit = 50000; // ~10,000 words safety limit for AI embeddings
       const sanitizedContent = (content || "").slice(0, maxCharLimit);
@@ -136,42 +108,15 @@ export async function POST(request) {
     // 3. Generate Vector Embeddings and Insert into Supabase
     const insertedRecords = await Promise.all(
       itemsToInsert.map(async (item) => {
-        let vector = null;
-        try {
-          const textToEmbed = `Title: ${item.title}\nURL: ${item.url}\nContent: ${item.markdown_content}`;
-          vector = await generateEmbedding(textToEmbed);
-        } catch (embedErr) {
-          console.error("Vector generation failed:", embedErr);
-        }
-
-        const vectorLiteral = vector ? `[${vector.join(",")}]` : null;
-
-        try {
-          const { rows } = await query(
-            `INSERT INTO crawled_pages (domain_id, url, title, markdown_content, char_count, embedding)
-             VALUES ($1, $2, $3, $4, $5, $6::vector)
-             RETURNING *`,
-            [
-              domainRecord?.id || null,
-              item.url,
-              item.title,
-              item.markdown_content,
-              item.char_count,
-              vectorLiteral,
-            ]
-          );
-          return rows[0];
-        } catch (saveErr) {
-          console.error("Page insert error:", saveErr);
-          return {
-            id: `kb-${Date.now()}`,
-            domain_id: domainRecord?.id || null,
-            url: item.url,
-            title: item.title,
-            markdown_content: item.markdown_content,
-            char_count: item.char_count,
-          };
-        }
+        const vector = await generateEmbedding(`Title: ${item.title}\nURL: ${item.url}\nContent: ${item.markdown_content}`);
+        if (!vector) throw new Error("Could not generate knowledge embedding");
+        const vectorLiteral = `[${vector.join(",")}]`;
+        const { rows } = await query(
+          `INSERT INTO crawled_pages (domain_id, url, title, markdown_content, char_count, embedding)
+           VALUES ($1, $2, $3, $4, $5, $6::vector) RETURNING id, domain_id, url, title, markdown_content, char_count, created_at`,
+          [domainRecord.id, item.url, item.title, item.markdown_content, item.char_count, vectorLiteral]
+        );
+        return rows[0];
       })
     );
 

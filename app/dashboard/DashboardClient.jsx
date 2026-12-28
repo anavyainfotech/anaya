@@ -270,7 +270,6 @@ export default function DashboardClient({ user, existingDomain }) {
     
     setCrawlingDomain(cleanUrl);
     setSiteBrandName(formattedBrand);
-    setConnectedDomain(cleanUrl);
     setIsCrawlModalOpen(true);
     setCrawlProgress(20);
     setVisibleSteps(["Inspecting host & verifying SSL/TLS certificate"]);
@@ -302,6 +301,7 @@ export default function DashboardClient({ user, existingDomain }) {
         throw new Error(data.error || "Failed to crawl domain");
       }
 
+      setConnectedDomain(data.domain);
       if (data.domain_id) {
         setConnectedDomainId(data.domain_id);
       }
@@ -331,7 +331,7 @@ export default function DashboardClient({ user, existingDomain }) {
     } catch (err) {
       console.error(err);
       setCrawlError(err.message || "Could not crawl website.");
-      setVisibleSteps(prev => [...prev, "Indexing completed with fallback profile"]);
+      setVisibleSteps(prev => [...prev, "Crawling failed"]);
       setCrawlProgress(100);
     }
   };
@@ -820,7 +820,7 @@ export default function DashboardClient({ user, existingDomain }) {
                 <div className="flex-1 min-w-0 pr-2">
                   <ThoughtLine
                     label="Crawling storefront data…"
-                    doneLabel="Crawling complete"
+                    doneLabel={crawlError ? "Crawling failed" : "Crawling complete"}
                     glyph="sparkle"
                     color="#18181b"
                     glyphColor="#0ca656"
@@ -849,7 +849,7 @@ export default function DashboardClient({ user, existingDomain }) {
                 <span className="truncate">
                   {crawlProgress < 100 
                     ? (visibleSteps[visibleSteps.length - 1] || "Connecting...") 
-                    : "Store catalog successfully indexed!"}
+                    : crawlError || "Store catalog successfully indexed!"}
                 </span>
               </div>
             </div>

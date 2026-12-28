@@ -191,6 +191,7 @@ export default function KnowledgeBaseView({
       });
 
       const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Indexing failed");
 
       if (data.records && data.records.length > 0) {
         const formattedNewPages = data.records.map((r, i) => ({
@@ -206,20 +207,6 @@ export default function KnowledgeBaseView({
         }));
 
         setPages((prev) => [...formattedNewPages, ...prev]);
-      } else {
-        // Fallback optimistic card
-        const optimisticCard = {
-          id: `kb-${Date.now()}`,
-          title: payload.title || (activeModalType === "website" ? websiteUrl : "Custom Knowledge"),
-          url: payload.url || `https://${connectedDomain}`,
-          type: activeModalType === "website" ? "Website" : activeModalType === "file" ? "File" : activeModalType === "faqs" ? "FAQs" : "Text",
-          charCount: `${(payload.content || "").length || 1200} chars`,
-          vectorsCount: Math.max(1, Math.round(((payload.content || "").length || 1200) / 500)),
-          status: "Indexed",
-          lastSynced: "Just now",
-          summary: (payload.content || "").slice(0, 150) || "Indexed content available for autonomous answering."
-        };
-        setPages((prev) => [optimisticCard, ...prev]);
       }
 
       // Reset fields
@@ -229,7 +216,8 @@ export default function KnowledgeBaseView({
       setTextTitle("");
       setTextContent("");
       setFaqsList([{ question: "", answer: "" }]);
-      closeModal();
+      setActiveModalType(null);
+      setCrawlStepStatus("");
     } catch (err) {
       console.error("Save knowledge failed:", err);
       setCrawlStepStatus("Error indexing: " + err.message);
