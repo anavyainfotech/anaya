@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { 
   Search, 
   Send, 
@@ -22,22 +23,108 @@ import {
   SlidersHorizontal,
   Clock,
   RefreshCw,
-  Plus
+  Plus,
+  Smile,
+  Paperclip,
+  X,
+  MoreHorizontal,
+  ArrowLeft
 } from "lucide-react";
 
-// Base conversations (Empty initial state until real customer messages arrive)
-const getBaseConversations = (domainName = "anavyainfotech.com", agent = "Anaya") => [];
+// Base conversations (Demo conversations for frontend preview)
+const getBaseConversations = (domainName = "anavyainfotech.com", agent = "Anaya") => [
+  {
+    id: "demo-1",
+    unread: true,
+    isHumanTakeover: false,
+    status: "Hot Lead",
+    timestamp: "2m ago",
+    customer: {
+      name: "Rahul Sharma",
+      email: "rahul@designco.in",
+      phone: "+91 98765 43210",
+      location: "Mumbai, India",
+      currentPage: `https://${domainName}/pricing`,
+    },
+    messages: [
+      {
+        id: "m1",
+        sender: "customer",
+        text: "Hi, do you offer custom pricing for 5+ websites?",
+        time: "11:14 PM",
+      },
+      {
+        id: "m2",
+        sender: "ai",
+        text: `Hi Rahul! Yes, ${agent} supports multi-domain plans with volume discounts. Would you like me to share the enterprise quote or connect you with our team?`,
+        time: "11:14 PM",
+      },
+      {
+        id: "m3",
+        sender: "customer",
+        text: "Please share the quote on my email rahul@designco.in",
+        time: "11:15 PM",
+      },
+    ],
+  },
+  {
+    id: "demo-2",
+    unread: false,
+    isHumanTakeover: false,
+    status: "Resolved",
+    timestamp: "18m ago",
+    customer: {
+      name: "Priya Verma",
+      email: "priya.v@shopkart.in",
+      phone: "+91 91234 56789",
+      location: "Bengaluru, India",
+      currentPage: `https://${domainName}/docs`,
+    },
+    messages: [
+      {
+        id: "m4",
+        sender: "customer",
+        text: "How do I install the widget on Shopify?",
+        time: "10:58 PM",
+      },
+      {
+        id: "m5",
+        sender: "ai",
+        text: "Go to Online Store > Themes > Edit code > theme.liquid and paste your script tag right above </body>. Takes under 60 seconds!",
+        time: "10:58 PM",
+      },
+    ],
+  },
+];
 
 export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656", connectedDomain = "anavyainfotech.com", domainId = null }) {
   const [conversations, setConversations] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedId, setSelectedId] = useState("");
   const [sortOrder, setSortOrder] = useState("new"); // "new" | "old"
+  const [activeFilter, setActiveFilter] = useState("all"); // "all" | "unread" | "ai" | "human"
   const [searchQuery, setSearchQuery] = useState("");
   const [replyText, setReplyText] = useState("");
   const [isCopied, setIsCopied] = useState(false);
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isListeningMic, setIsListeningMic] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [attachedFile, setAttachedFile] = useState(null);
+  const [mousePos, setMousePos] = useState({ x: 0, y: 0, active: false });
+  const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
+  const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [mobileShowDetails, setMobileShowDetails] = useState(false);
+
+  const handleRefineMessage = () => {
+    if (!replyText.trim()) return;
+    const cleaned = replyText.trim();
+    const polished = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    setReplyText(
+      polished.endsWith(".") || polished.endsWith("?") || polished.endsWith("!")
+        ? `${polished} Let me know if you need any further help!`
+        : `${polished}. Let me know if you need any further help!`
+    );
+  };
 
   const toggleMicInput = () => {
     const SpeechRecognition = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -107,7 +194,11 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
         c.customer.phone.toLowerCase().includes(searchQuery.toLowerCase()) ||
         c.messages.some((m) => m.text.toLowerCase().includes(searchQuery.toLowerCase()));
 
-      return matchesSearch;
+      if (!matchesSearch) return false;
+      if (activeFilter === "unread") return Boolean(c.unread);
+      if (activeFilter === "ai") return c.handlingMode !== "human";
+      if (activeFilter === "human") return c.handlingMode === "human";
+      return true;
     })
     .sort((a, b) => {
       if (sortOrder === "new") return 0; // Default newest on top
@@ -221,12 +312,14 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
         }));
 
         setConversations(formatted);
-        if (formatted.length > 0) {
-          setSelectedId(formatted[0].id);
-        }
+        setSelectedId(prev => formatted.some(c => c.id === prev) ? prev : formatted[0]?.id || "");
+      } else {
+        throw new Error("Could not load conversations");
       }
     } catch (err) {
       console.warn("Refresh error:", err);
+      setConversations([]);
+      setSelectedId("");
     } finally {
       setIsLoading(false);
     }
@@ -235,8 +328,8 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
   return (
     <div className="flex-1 flex overflow-hidden border-t border-stone-200/80 bg-white font-poppins">
       
-      {/* LEFT PANE: Conversation List (320px) */}
-      <aside className="w-80 lg:w-88 border-r border-stone-200/80 bg-white flex flex-col shrink-0">
+      {/* LEFT PANE: Conversation List (Full width on mobile, 320px on desktop) */}
+      <aside className={`${mobileShowChat ? "hidden md:flex" : "flex"} w-full md:w-80 lg:w-88 border-r border-stone-200/80 bg-white flex-col shrink-0`}>
         
         {/* Filter bar & Quick Search */}
         <div className="p-3.5 border-b border-stone-100 space-y-2.5">
@@ -252,34 +345,30 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
             />
           </div>
 
-          {/* Sort Tabs (New / Old) & Reset Button */}
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setSortOrder("new")}
-                className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                  sortOrder === "new"
-                    ? "bg-[#0ca656] text-white shadow-xs"
-                    : "text-stone-600 hover:text-[#0ca656] hover:bg-emerald-50"
-                }`}
-              >
-                New
-              </button>
-              <button
-                type="button"
-                onClick={() => setSortOrder("old")}
-                className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                  sortOrder === "old"
-                    ? "bg-[#0ca656] text-white shadow-xs"
-                    : "text-stone-600 hover:text-[#0ca656] hover:bg-emerald-50"
-                }`}
-              >
-                Old
-              </button>
+          {/* Filter Pills & Refresh */}
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { id: "all", label: "All" },
+                { id: "unread", label: "Unread" },
+                { id: "ai", label: "AI Handled" },
+                { id: "human", label: "Needs Human" },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setActiveFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    activeFilter === f.id
+                      ? "bg-stone-900 text-white"
+                      : "bg-stone-100 text-stone-600 hover:bg-stone-200/70"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
 
-            {/* Refresh / Reset Data to sync domain */}
             <button
               onClick={handleResetData}
               title="Reset conversations for this domain"
@@ -312,7 +401,10 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
               return (
                 <button
                   key={c.id}
-                  onClick={() => handleSelectConv(c.id)}
+                  onClick={() => {
+                    handleSelectConv(c.id);
+                    setMobileShowChat(true);
+                  }}
                   className={`w-full text-left p-3 rounded-xl transition-all flex items-start gap-3 relative cursor-pointer ${
                     isSelected
                       ? "bg-stone-100 text-stone-900"
@@ -351,11 +443,6 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
                     </p>
 
                     {/* Unread indicator */}
-                    {c.unread && (
-                      <div className="flex items-center gap-1.5 pt-0.5">
-                        <span className="w-2 h-2 rounded-full bg-[#0ca656] animate-pulse" />
-                      </div>
-                    )}
                   </div>
                 </button>
               );
@@ -366,19 +453,33 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
 
       {/* CENTER & RIGHT: Active Chat & Dossier */}
       {activeConv ? (
-        <div className="flex-1 flex overflow-hidden">
+        <div className={`${mobileShowChat ? "flex" : "hidden md:flex"} flex-1 overflow-hidden`}>
           
           {/* Center Chat Transcript & Reply */}
-          <div className="flex-1 flex flex-col bg-[#fafaf9]/60 overflow-hidden border-r border-stone-200/80">
+          <div className="flex-1 flex flex-col bg-[#fafaf9]/60 overflow-hidden md:border-r border-stone-200/80">
             
             {/* Chat Header: Customer details & Mode Toggles (Clean, borderless, transparent background) */}
-            <div className="px-5 py-3.5 bg-transparent flex items-center justify-between gap-4 shrink-0">
+            <div className="px-4 sm:px-5 py-3.5 bg-transparent flex items-center justify-between gap-3 sm:gap-4 shrink-0">
               
-              {/* Customer info */}
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-stone-900 text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-2xs">
-                  {activeConv.customer.name.charAt(0).toUpperCase()}
-                </div>
+              {/* Customer info (Click on mobile/tablet to open Customer Details) */}
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileShowChat(false)}
+                  className="md:hidden p-1.5 -ml-1 rounded-lg text-stone-600 hover:bg-stone-200/60 cursor-pointer shrink-0"
+                  aria-label="Back to conversations"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileShowDetails(true)}
+                  className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left cursor-pointer xl:cursor-default"
+                  title="View customer details"
+                >
+                  <div className="w-8 h-8 rounded-full bg-stone-900 text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-2xs">
+                    {activeConv.customer.name.charAt(0).toUpperCase()}
+                  </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="text-xs sm:text-sm font-semibold text-stone-900 truncate">
@@ -389,52 +490,106 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
                     </span>
                   </div>
                 </div>
+                </button>
               </div>
 
               {/* Action buttons matching dashboard style */}
               <div className="flex items-center gap-2 shrink-0">
-                {/* Takeover button */}
-                <button
-                  type="button"
-                  onClick={() => toggleTakeover(activeConv.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer shadow-xs ${
-                    activeConv.handlingMode === "human"
-                      ? "bg-[#0ca656] text-white"
-                      : "bg-white text-stone-700 border border-stone-200 hover:border-emerald-300 hover:text-[#0ca656]"
-                  }`}
-                >
-                  {activeConv.handlingMode === "human" ? (
-                    <>
-                      <User className="w-3.5 h-3.5 text-white" />
-                      <span>Human Takeover Active</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5 text-[#0ca656]" />
-                      <span>AI Autonomous ({agentName})</span>
-                    </>
-                  )}
-                </button>
+                {/* Three-Dot Horizontal Menu (Borderless) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setIsHeaderMenuOpen((prev) => !prev)}
+                    title="More actions"
+                    className="p-2 rounded-xl text-stone-500 hover:bg-stone-100 hover:text-stone-900 transition-all cursor-pointer"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
 
-                {/* Mark as Resolved */}
-                <button
-                  type="button"
-                  onClick={() => toggleStatus(activeConv.id)}
-                  title={activeConv.status === "active" ? "Mark resolved" : "Re-open conversation"}
-                  className={`p-2 rounded-xl border text-xs font-medium transition-all cursor-pointer ${
-                    activeConv.status === "resolved"
-                      ? "bg-emerald-50 text-[#0ca656] border-emerald-200"
-                      : "bg-white text-stone-500 border-stone-200 hover:border-stone-300 hover:text-stone-800"
-                  }`}
-                >
-                  <CheckCircle2 className={`w-4 h-4 ${activeConv.status === "resolved" ? "text-[#0ca656]" : "text-stone-400"}`} />
-                </button>
+                  <AnimatePresence>
+                    {isHeaderMenuOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.95, y: -6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: -6 }}
+                        transition={{ duration: 0.15, ease: "easeOut" }}
+                        className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white border border-stone-200 shadow-lg py-1.5 z-40 text-xs origin-top-right"
+                      >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleStatus(activeConv.id);
+                          setIsHeaderMenuOpen(false);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                      >
+                        {activeConv.status === "resolved" ? "Reopen Conversation" : "Mark as Resolved"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConversations((prev) =>
+                            prev.map((c) => (c.id === activeConv.id ? { ...c, unread: true } : c))
+                          );
+                          setIsHeaderMenuOpen(false);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                      >
+                        Mark as Unread
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const transcript = activeConv.messages
+                            .map((m) => `[${m.sender.toUpperCase()}] ${m.text}`)
+                            .join("\n");
+                          navigator.clipboard?.writeText(transcript);
+                          setIsHeaderMenuOpen(false);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                      >
+                        Copy Chat Transcript
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConversations((prev) =>
+                            prev.map((c) => (c.id === activeConv.id ? { ...c, status: "blocked" } : c))
+                          );
+                          setIsHeaderMenuOpen(false);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                      >
+                        Block Visitor
+                      </button>
+
+                      <div className="my-1 border-t border-stone-100" />
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const remaining = conversations.filter((c) => c.id !== activeConv.id);
+                          setConversations(remaining);
+                          setSelectedId(remaining[0]?.id || "");
+                          setIsHeaderMenuOpen(false);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        Delete Conversation
+                      </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
 
             </div>
 
             {/* Chat Messages Feed with Chatbot-identical Bubble & Icon Aesthetics */}
-            <div className="flex-1 p-5 overflow-y-auto space-y-3.5 text-xs font-poppins">
+            <div className="flex-1 p-5 overflow-y-auto thin-scrollbar space-y-3.5 text-xs font-poppins">
               {activeConv.messages.map((m) => {
                 const isCustomer = m.sender === "customer";
                 const isAI = m.sender === "ai";
@@ -443,28 +598,11 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
                 return (
                   <div
                     key={m.id}
-                    className={`flex items-end gap-2 ${isCustomer ? "justify-end" : "justify-start"}`}
+                    className={`flex items-start gap-2 ${isCustomer ? "justify-start" : "justify-end"}`}
                   >
-                    {/* Bot Icon on Left for AI replies (Identical to Chatbot widget - Always Emerald Green) */}
-                    {isAI && (
-                      <div className="w-6 h-6 shrink-0 mb-1 flex items-center justify-center">
-                        <svg width="22" height="22" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" fill="#0ca656">
-                          <ellipse cx="50" cy="18" rx="6" ry="14" />
-                          <ellipse cx="50" cy="82" rx="6" ry="14" />
-                          <ellipse cx="18" cy="50" rx="14" ry="6" />
-                          <ellipse cx="82" cy="50" rx="14" ry="6" />
-                          <ellipse cx="27" cy="27" rx="6" ry="12" transform="rotate(-45 27 27)" />
-                          <ellipse cx="73" cy="27" rx="6" ry="12" transform="rotate(45 73 27)" />
-                          <ellipse cx="27" cy="73" rx="6" ry="12" transform="rotate(45 27 73)" />
-                          <ellipse cx="73" cy="73" rx="6" ry="12" transform="rotate(-45 73 73)" />
-                          <circle cx="50" cy="50" r="11" />
-                        </svg>
-                      </div>
-                    )}
-
-                    {/* Human Agent Icon for takeover messages */}
-                    {isHumanAgent && (
-                      <div className="w-6 h-6 shrink-0 mb-1 rounded-full bg-[#0ca656] text-white flex items-center justify-center text-[10px]">
+                    {/* Customer Icon on Left (Top-aligned) */}
+                    {isCustomer && (
+                      <div className="w-6 h-6 shrink-0 mt-1 rounded-full bg-stone-200 text-stone-700 flex items-center justify-center">
                         <User className="w-3.5 h-3.5" />
                       </div>
                     )}
@@ -479,60 +617,220 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
                           : "bg-[#0ca656] text-white"
                       }`}
                     >
-                      {m.text}
+                      <div>{m.text}</div>
+                      {m.time && (
+                        <div
+                          className={`mt-1 text-[10px] ${
+                            isCustomer
+                              ? "text-stone-400 text-left"
+                              : isAI
+                              ? "text-stone-400 text-right"
+                              : "text-emerald-100 text-right"
+                          }`}
+                        >
+                          {m.time}
+                        </div>
+                      )}
                     </div>
+
+                    {/* Bot Icon on Right (Top-aligned) */}
+                    {isAI && (
+                      <div className="w-6 h-6 shrink-0 mt-1 flex items-center justify-center">
+                        <svg width="22" height="22" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" fill="#0ca656">
+                          <ellipse cx="50" cy="18" rx="6" ry="14" />
+                          <ellipse cx="50" cy="82" rx="6" ry="14" />
+                          <ellipse cx="18" cy="50" rx="14" ry="6" />
+                          <ellipse cx="82" cy="50" rx="14" ry="6" />
+                          <ellipse cx="27" cy="27" rx="6" ry="12" transform="rotate(-45 27 27)" />
+                          <ellipse cx="73" cy="27" rx="6" ry="12" transform="rotate(45 73 27)" />
+                          <ellipse cx="27" cy="73" rx="6" ry="12" transform="rotate(45 27 73)" />
+                          <ellipse cx="73" cy="73" rx="6" ry="12" transform="rotate(-45 73 73)" />
+                          <circle cx="50" cy="50" r="11" />
+                        </svg>
+                      </div>
+                    )}
+
+                    {/* Human Agent Icon on Right (Top-aligned) */}
+                    {isHumanAgent && (
+                      <div className="w-6 h-6 shrink-0 mt-1 rounded-full bg-[#0ca656] text-white flex items-center justify-center text-[10px]">
+                        <User className="w-3.5 h-3.5" />
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
 
-            {/* Chat Input Container identical to Widget capsule */}
+            {/* Gemini-style Tall Chat Composer with Cursor-Tracking Border Glow */}
             <form
               onSubmit={handleSendMessage}
-              className="p-4 bg-transparent border-t border-stone-100/60 flex items-center gap-2"
+              className="p-3 sm:p-4 bg-white border-t border-stone-100/80"
             >
-              <div className="flex-1 relative flex items-center">
-                <input
-                  type="text"
+              <div
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setMousePos({
+                    x: e.clientX - rect.left,
+                    y: e.clientY - rect.top,
+                    active: true,
+                  });
+                }}
+                onMouseLeave={() => setMousePos((prev) => ({ ...prev, active: false }))}
+                style={{
+                  background: mousePos.active
+                    ? `radial-gradient(160px circle at ${mousePos.x}px ${mousePos.y}px, #0ca656, rgba(12,166,86,0.22) 55%, rgba(214,211,209,0.75) 100%)`
+                    : "rgba(214,211,209,0.75)",
+                }}
+                className="relative rounded-2xl p-[1.5px] transition-all"
+              >
+                <div className="rounded-[14.5px] bg-white p-2.5 space-y-1.5">
+                {attachedFile && (
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-[11px] text-stone-700">
+                    <Paperclip className="w-3 h-3 text-[#0ca656]" />
+                    <span className="truncate max-w-[180px]">{attachedFile.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachedFile(null)}
+                      className="text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+
+                <textarea
+                  rows={1}
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendMessage(e);
+                    }
+                  }}
                   placeholder={
-                    isListeningMic 
-                      ? "Listening... (boliye)" 
+                    isListeningMic
+                      ? "Listening... (boliye)"
                       : activeConv.handlingMode === "human"
                       ? `Reply as live agent to ${activeConv.customer.name}...`
-                      : `Type or click mic to talk...`
+                      : "Type your message, attach a file, or use mic..."
                   }
-                  className="w-full pl-4 pr-11 py-3 rounded-full bg-stone-100/95 text-stone-900 text-xs placeholder:text-stone-400 outline-hidden font-poppins transition-all focus:bg-stone-100"
+                  className="w-full min-h-[34px] max-h-28 bg-transparent text-stone-900 text-xs placeholder:text-stone-400 outline-hidden resize-none font-poppins leading-relaxed"
                 />
 
-                <button
-                  type="button"
-                  onClick={toggleMicInput}
-                  title="Voice to text (bol kar likhein)"
-                  className={`absolute right-2.5 p-1.5 rounded-full transition-all cursor-pointer ${
-                    isListeningMic 
-                      ? "bg-[#0ca656] text-white shadow-[0_0_10px_rgba(12,166,86,0.5)] animate-pulse" 
-                      : "text-stone-400 hover:text-stone-700"
-                  }`}
-                >
-                  <Mic className="w-4 h-4" />
-                </button>
-              </div>
+                <div className="flex items-center justify-between pt-1">
+                  {/* Left Tools: File Upload, Emoji, Refine */}
+                  <div className="flex items-center gap-1 relative">
+                    <label
+                      title="Attach file"
+                      className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-200/60 transition-colors cursor-pointer"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                      <input
+                        type="file"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) setAttachedFile(file);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
 
-              <button
-                type="submit"
-                disabled={!replyText.trim() || isSendingReply}
-                className="w-10 h-10 rounded-full bg-[#18181b] hover:bg-stone-800 disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition-transform cursor-pointer shadow-xs"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowEmojiPicker((prev) => !prev)}
+                      title="Insert emoji"
+                      className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-200/60 transition-colors cursor-pointer"
+                    >
+                      <Smile className="w-4 h-4" />
+                    </button>
+
+                    {showEmojiPicker && (
+                      <div className="absolute bottom-9 left-0 z-30 p-2 rounded-xl bg-white border border-stone-200 shadow-lg flex items-center gap-1.5">
+                        {["👋", "😊", "🙏", "👍", "🔥", "🎉", "✅", "💬"].map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => {
+                              setReplyText((prev) => `${prev}${em}`);
+                              setShowEmojiPicker(false);
+                            }}
+                            className="w-7 h-7 rounded-lg hover:bg-stone-100 flex items-center justify-center text-sm cursor-pointer"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleRefineMessage}
+                      disabled={!replyText.trim()}
+                      title="Refine message"
+                      className="p-1.5 rounded-lg text-stone-500 hover:text-[#0ca656] hover:bg-emerald-50 disabled:opacity-40 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Right Tools: Mic & Send */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={toggleMicInput}
+                      title="Voice to text (bol kar likhein)"
+                      className={`p-2 rounded-full transition-all cursor-pointer ${
+                        isListeningMic
+                          ? "bg-[#0ca656] text-white shadow-[0_0_10px_rgba(12,166,86,0.5)] animate-pulse"
+                          : "text-stone-500 hover:text-stone-900 hover:bg-stone-200/60"
+                      }`}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="submit"
+                      disabled={(!replyText.trim() && !attachedFile) || isSendingReply}
+                      className="w-8 h-8 rounded-full bg-[#18181b] hover:bg-stone-800 disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition-transform cursor-pointer shadow-xs"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                </div>
+              </div>
             </form>
 
           </div>
 
-          {/* Right Lead & Context Dossier (280px) */}
-          <aside className="w-72 lg:w-80 bg-white p-5 overflow-y-auto space-y-5 hidden xl:block shrink-0">
+          {/* Right Lead & Context Dossier (Desktop static + Mobile slide-over) */}
+          {mobileShowDetails && (
+            <div
+              className="fixed inset-0 z-40 bg-stone-950/40 backdrop-blur-xs xl:hidden"
+              onClick={() => setMobileShowDetails(false)}
+            />
+          )}
+          <aside
+            className={`${
+              mobileShowDetails
+                ? "fixed inset-y-0 right-0 z-50 w-80 max-w-[85vw] block shadow-2xl"
+                : "hidden xl:block w-72 lg:w-80"
+            } bg-white p-5 overflow-y-auto thin-scrollbar space-y-5 shrink-0`}
+          >
+            {mobileShowDetails && (
+              <div className="flex items-center justify-between pb-2 border-b border-stone-100 xl:hidden">
+                <span className="text-xs font-semibold text-stone-900">Customer Details</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileShowDetails(false)}
+                  className="p-1 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             
             {/* Customer identity card */}
             <div className="text-center space-y-2 pb-4 border-b border-stone-100">
@@ -593,26 +891,52 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
               </div>
             </div>
 
-            {/* Session Details */}
+            {/* Chat Info */}
             <div className="space-y-2.5 pt-1">
               <h5 className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-                Session &amp; Channel
+                Chat Info
               </h5>
 
               <div className="space-y-1.5 text-xs">
                 <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
-                  <span className="text-stone-400">Channel</span>
-                  <span className="font-medium text-stone-700">{activeConv.channel}</span>
+                  <span className="text-stone-400">Chat ID</span>
+                  <span className="font-mono text-stone-700">#{String(activeConv.id).slice(0, 8)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
-                  <span className="text-stone-400">Landing Page</span>
-                  <span className="font-mono text-stone-700 truncate max-w-[140px]">
-                    {activeConv.pageVisited}
+                  <span className="text-stone-400">Status</span>
+                  <span className="font-medium text-stone-700">{activeConv.status || "Active"}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Messages</span>
+                  <span className="font-mono text-stone-700">{activeConv.messages?.length || 0}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Visit Info & Visited Page */}
+            <div className="space-y-2.5 pt-1">
+              <h5 className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                Visit Info
+              </h5>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Visited Page</span>
+                  <span className="font-mono text-stone-700 truncate max-w-[140px]" title={activeConv.pageVisited || activeConv.customer?.currentPage}>
+                    {activeConv.pageVisited || activeConv.customer?.currentPage || "—"}
                   </span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
-                  <span className="text-stone-400">AI Latency</span>
-                  <span className="font-mono text-[#0ca656] font-semibold">0.82s</span>
+                  <span className="text-stone-400">Device</span>
+                  <span className="font-medium text-stone-700">{activeConv.device || "Desktop · Chrome"}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Visits</span>
+                  <span className="font-mono text-stone-700">{activeConv.visitCount || 1}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Channel</span>
+                  <span className="font-medium text-stone-700">{activeConv.channel || "Website Widget"}</span>
                 </div>
               </div>
             </div>

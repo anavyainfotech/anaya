@@ -75,6 +75,10 @@ export default function WidgetAndAgentView({
   // Feedback
   const [isSaved, setIsSaved] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [allowedDomainsInput, setAllowedDomainsInput] = useState(connectedDomain || "");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verifyStatus, setVerifyStatus] = useState(null);
+  const [activePlatform, setActivePlatform] = useState("html");
 
   // Live preview test messages & thinking state
   const [previewMessages, setPreviewMessages] = useState([
@@ -112,9 +116,12 @@ export default function WidgetAndAgentView({
   };
 
   const handleSaveSettings = async () => {
-    setIsSaved(true);
-    if (setAgentName) setAgentName(localName);
-    if (setBrandColor) setBrandColor(localColor);
+
+
+    const allowedDomains = allowedDomainsInput
+      .split(",")
+      .map((d) => d.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, ""))
+      .filter(Boolean);
 
     const configPayload = {
       name: localName,
@@ -123,28 +130,22 @@ export default function WidgetAndAgentView({
       pillButtonText,
       selectedPersona,
       isVoiceEnabled,
-      widgetPosition
+      widgetPosition,
+      allowedDomains
     };
 
-    // 1. Client-side persistence
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem("anaya_agent_config", JSON.stringify(configPayload));
-      } catch (_) {}
-    }
-
-    // 2. Server & Database persistence: Live Sync with the Website Widget
     try {
-      await fetch("/api/widget-config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          domain: connectedDomain,
-          config: configPayload
-        })
+      const response = await fetch("/api/widget-config", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: connectedDomain, config: configPayload })
       });
-    } catch (err) {
-      console.warn("Widget sync warning:", err);
+      if (!response.ok) throw new Error("Could not save widget settings");
+      if (setAgentName) setAgentName(localName);
+      if (setBrandColor) setBrandColor(localColor);
+      setIsSaved(true);
+    } catch (error) {
+      alert(error.message);
+      return;
     }
 
     setTimeout(() => {
@@ -152,14 +153,11 @@ export default function WidgetAndAgentView({
     }, 1800);
   };
 
-  // Generate clean embed code
+  // Generate clean dynamic embed code (settings sync live from /api/widget-config)
   const currentHost = typeof window !== "undefined" && window.location.origin ? window.location.origin : "https://anaya.amplify.app";
   const embedCodeSnippet = `<!-- Anaya AI Autonomous Sales Widget -->
 <script
   src="${currentHost}/widget.js"
-  data-name="${localName}"
-  data-color="${localColor}"
-  data-position="${widgetPosition}"
   data-domain="${connectedDomain}"
   defer
 ></script>`;
@@ -168,6 +166,30 @@ export default function WidgetAndAgentView({
     navigator.clipboard.writeText(embedCodeSnippet);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleVerifyConnection = async () => {
+    setIsVerifying(true);
+    setVerifyStatus(null);
+    try {
+      const res = await fetch("/api/verify-widget", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: connectedDomain })
+      });
+      const data = await res.json();
+      setVerifyStatus({
+        connected: Boolean(data.connected),
+        message: data.message || (data.connected ? "Connected!" : "Not detected yet.")
+      });
+    } catch (_) {
+      setVerifyStatus({
+        connected: false,
+        message: "Could not verify right now."
+      });
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   return (
@@ -469,31 +491,111 @@ export default function WidgetAndAgentView({
                 </pre>
               </div>
 
+              {/* Verify Connection & Domain Whitelist */}
+              <div className="p-4 rounded-md bg-stone-50 border border-stone-200/80 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <h4 className="text-xs font-semibold text-stone-900">Live Connection Status</h4>
+                    <p className="text-[11px] text-stone-500">
+                      Check if <code className="font-mono">widget.js</code> is active on {connectedDomain}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleVerifyConnection}
+                    disabled={isVerifying}
+                    className="h-8 px-3.5 rounded-md bg-white border border-stone-200 hover:border-stone-300 text-stone-800 text-xs font-medium transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {isVerifying ? "Checking..." : "Verify Connection"}
+                  </button>
+                </div>
+
+                {verifyStatus && (
+                  <div className={`text-xs font-medium ${verifyStatus.connected ? "text-[#0ca656]" : "text-amber-600"}`}>
+                    {verifyStatus.message}
+                  </div>
+                )}
+
+                <div className="border-t border-stone-200/80 pt-3 space-y-1.5">
+                  <label className="text-xs font-semibold text-stone-900 block">
+                    Allowed Domains (Security Whitelist)
+                  </label>
+                  <p className="text-[11px] text-stone-500">
+                    Comma-separated domains allowed to load this widget (prevents unauthorized use). Click Save Settings to apply.
+                  </p>
+                  <input
+                    type="text"
+                    value={allowedDomainsInput}
+                    onChange={(e) => setAllowedDomainsInput(e.target.value)}
+                    placeholder="yourstore.com, app.yourstore.com"
+                    className="w-full h-9 px-3 text-xs rounded-md bg-white border border-stone-200 focus:border-[#0ca656] outline-hidden text-stone-900"
+                  />
+                </div>
+              </div>
+
               {/* Platform Guides */}
               <div className="space-y-3">
-                <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">Quick Platform Setup</h4>
-                
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-3.5 rounded-md bg-stone-50 border border-stone-200/80 space-y-1">
-                    <span className="text-xs font-semibold text-stone-900">Shopify</span>
-                    <p className="text-[11px] text-stone-500 font-normal">
-                      Go to Online Store &gt; Themes &gt; Edit Code &gt; theme.liquid. Paste snippet above &lt;/body&gt;.
-                    </p>
-                  </div>
+                <h4 className="text-xs font-semibold text-stone-800 uppercase tracking-wider">Platform Setup Guides</h4>
 
-                  <div className="p-3.5 rounded-md bg-stone-50 border border-stone-200/80 space-y-1">
-                    <span className="text-xs font-semibold text-stone-900">WordPress / Woo</span>
-                    <p className="text-[11px] text-stone-500 font-normal">
-                      Use WPCode plugin or Theme Settings &gt; Footer Scripts to paste the script tag.
-                    </p>
-                  </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "html", label: "HTML / Custom" },
+                    { id: "shopify", label: "Shopify" },
+                    { id: "wordpress", label: "WordPress" },
+                    { id: "webflow", label: "Webflow" },
+                    { id: "nextjs", label: "Next.js / React" },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setActivePlatform(p.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer border ${
+                        activePlatform === p.id
+                          ? "bg-stone-900 text-white border-stone-900"
+                          : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
 
-                  <div className="p-3.5 rounded-md bg-stone-50 border border-stone-200/80 space-y-1">
-                    <span className="text-xs font-semibold text-stone-900">Custom React / Next.js</span>
-                    <p className="text-[11px] text-stone-500 font-normal">
-                      Add to your root <code className="text-stone-700 font-mono">layout.jsx</code> or append to public index.html.
-                    </p>
-                  </div>
+                <div className="p-4 rounded-md bg-stone-50 border border-stone-200/80 text-xs text-stone-600 space-y-1.5">
+                  {activePlatform === "html" && (
+                    <>
+                      <p className="font-semibold text-stone-900">Custom HTML / Static Site</p>
+                      <p>1. Open your main HTML layout or <code className="font-mono text-stone-800">index.html</code>.</p>
+                      <p>2. Paste the script tag right before the closing <code className="font-mono text-stone-800">&lt;/body&gt;</code> tag and deploy.</p>
+                    </>
+                  )}
+                  {activePlatform === "shopify" && (
+                    <>
+                      <p className="font-semibold text-stone-900">Shopify Store</p>
+                      <p>1. Go to <strong>Online Store &gt; Themes &gt; (...) &gt; Edit code</strong>.</p>
+                      <p>2. Open <code className="font-mono text-stone-800">theme.liquid</code>, paste the script tag right above <code className="font-mono text-stone-800">&lt;/body&gt;</code>, and click <strong>Save</strong>.</p>
+                    </>
+                  )}
+                  {activePlatform === "wordpress" && (
+                    <>
+                      <p className="font-semibold text-stone-900">WordPress / WooCommerce</p>
+                      <p>1. Install the free <strong>WPCode</strong> (or Header &amp; Footer Scripts) plugin.</p>
+                      <p>2. Paste the script tag into the <strong>Footer</strong> box and save changes.</p>
+                    </>
+                  )}
+                  {activePlatform === "webflow" && (
+                    <>
+                      <p className="font-semibold text-stone-900">Webflow</p>
+                      <p>1. Go to <strong>Site Settings &gt; Custom Code &gt; Footer Code</strong>.</p>
+                      <p>2. Paste the script tag, save, and <strong>Publish</strong> your site.</p>
+                    </>
+                  )}
+                  {activePlatform === "nextjs" && (
+                    <>
+                      <p className="font-semibold text-stone-900">Next.js / React</p>
+                      <p>1. Open <code className="font-mono text-stone-800">app/layout.js</code> (or <code className="font-mono text-stone-800">_app.js</code>).</p>
+                      <p>2. Use <code className="font-mono text-stone-800">&lt;Script src=&quot;{currentHost}/widget.js&quot; data-domain=&quot;{connectedDomain}&quot; strategy=&quot;afterInteractive&quot; /&gt;</code>.</p>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

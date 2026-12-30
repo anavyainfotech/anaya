@@ -15,7 +15,9 @@ import {
   Check,
   Zap,
   CheckCircle2,
-  Loader2
+  Loader2,
+  Mic,
+  Send
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
 import { getBackend } from "@/lib/amplify/config";
@@ -107,9 +109,9 @@ export default function OnboardingPage() {
       }
 
       setTimeout(() => {
-        router.push("/dashboard");
+        router.push("/connect-website");
         router.refresh();
-      }, 1000);
+      }, 800);
     }
   };
 
@@ -144,23 +146,20 @@ export default function OnboardingPage() {
               </span>
             </div>
 
-            {/* Step Indicator on Left Card */}
-            <div className="flex items-center gap-3 bg-stone-50 border border-stone-100 px-3 py-1.5 rounded-full">
-              <span className="text-xs font-mono text-stone-500 font-medium">Step {step} of 3</span>
-              <div className="flex gap-1.5">
-                {[1, 2, 3].map((s) => (
-                  <div
-                    key={s}
-                    className={`h-2 rounded-full transition-all duration-300 ${
-                      s === step
-                        ? "w-7 bg-[#0ca656]"
-                        : s < step
-                        ? "w-2.5 bg-stone-900"
-                        : "w-2.5 bg-stone-200"
-                    }`}
-                  />
-                ))}
-              </div>
+            {/* Step Indicator Dots */}
+            <div className="flex gap-1.5">
+              {[1, 2, 3].map((s) => (
+                <div
+                  key={s}
+                  className={`h-2 rounded-full transition-all duration-300 ${
+                    s === step
+                      ? "w-7 bg-[#0ca656]"
+                      : s < step
+                      ? "w-2.5 bg-stone-900"
+                      : "w-2.5 bg-stone-200"
+                  }`}
+                />
+              ))}
             </div>
           </div>
 
@@ -482,7 +481,7 @@ export default function OnboardingPage() {
           <div className="absolute -bottom-20 right-0 w-[450px] h-[450px] bg-[#0ca656]/30 blur-3xl rounded-full pointer-events-none" />
 
           {/* Centered White Blur Chatbot Card with High Height */}
-          <div className="relative z-10 my-auto w-full max-w-md mx-auto h-[540px] xl:h-[580px] rounded-2xl bg-white/80 backdrop-blur-2xl border border-white/60 p-6 shadow-2xl flex flex-col justify-between text-stone-900">
+          <div className="relative z-10 my-auto w-full max-w-md mx-auto h-[540px] xl:h-[580px] rounded-3xl bg-white/80 backdrop-blur-2xl border border-white/60 p-6 shadow-2xl flex flex-col justify-between text-stone-900">
             
             {/* Chat Header */}
             <div className="flex items-center justify-between pb-4 border-b border-stone-200/60">
@@ -510,18 +509,18 @@ export default function OnboardingPage() {
 
             {/* Conversation Messages */}
             <div className="flex-1 overflow-y-auto py-4 space-y-3.5 font-sans text-xs sm:text-sm">
-              <div className="p-3.5 rounded-2xl rounded-tl-sm bg-white border border-stone-200/80 text-stone-800 shadow-xs max-w-[85%] leading-relaxed">
+              <div className="p-3.5 rounded-3xl bg-white border border-stone-200/80 text-stone-800 shadow-xs max-w-[85%] leading-relaxed">
                 Hello! Welcome to our store. How can I help you pick the perfect product today?
               </div>
 
               <div 
-                className="p-3.5 rounded-2xl rounded-tr-sm ml-auto text-white max-w-[80%] text-right font-medium shadow-xs transition-colors leading-relaxed"
+                className="p-3.5 rounded-3xl ml-auto text-white max-w-[80%] text-right font-medium shadow-xs transition-colors leading-relaxed"
                 style={{ backgroundColor: agentColor }}
               >
                 I want to understand your pricing and delivery timeframe.
               </div>
 
-              <div className="p-3.5 rounded-2xl rounded-tl-sm bg-white border border-stone-200/80 text-stone-800 shadow-xs max-w-[88%] leading-relaxed space-y-2">
+              <div className="p-3.5 rounded-3xl bg-white border border-stone-200/80 text-stone-800 shadow-xs max-w-[88%] leading-relaxed space-y-2">
                 <p>We provide instant shipping within 24 hours with a 30-day money-back guarantee.</p>
                 <div className="pt-1 flex items-center gap-2">
                   <span 
@@ -539,13 +538,18 @@ export default function OnboardingPage() {
 
             {/* Simulated Chat Input */}
             <div className="pt-3 border-t border-stone-200/60">
-              <div className="p-2.5 rounded-xl bg-white border border-stone-200 shadow-xs flex items-center justify-between text-xs text-stone-400">
+              <div className="p-2.5 rounded-3xl bg-white border border-stone-200 shadow-xs flex items-center justify-between text-xs text-stone-400">
                 <span>Ask {agentName || "Anaya"} anything...</span>
-                <div 
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-white text-xs font-bold transition-colors shadow-xs"
-                  style={{ backgroundColor: agentColor }}
-                >
-                  ↑
+                <div className="flex items-center gap-1.5">
+                  <div className="w-7 h-7 rounded-3xl flex items-center justify-center text-stone-400 hover:text-stone-600 transition-colors">
+                    <Mic className="w-3.5 h-3.5" />
+                  </div>
+                  <div 
+                    className="w-7 h-7 rounded-3xl flex items-center justify-center text-white text-xs font-bold transition-colors shadow-xs"
+                    style={{ backgroundColor: agentColor }}
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </div>
                 </div>
               </div>
             </div>

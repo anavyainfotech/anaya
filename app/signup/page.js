@@ -27,7 +27,7 @@ export default function SignupPage() {
 
     try {
 
-      const { data, error } = await getBackend().auth.signUp.email({ email, password, name: fullName || email.split("@")[0], callbackURL: `${window.location.origin}/onboarding` });
+      const { data, error } = await getBackend().auth.signUp.email({ email, password, name: fullName || email.split("@")[0], ...(process.env.NODE_ENV === "development" && ["localhost", "127.0.0.1"].includes(window.location.hostname) ? {} : { callbackURL: `${window.location.origin}/onboarding` }) });
       if (error) throw error;
       if (data.session) {
         router.push("/onboarding");

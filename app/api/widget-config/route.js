@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { normalizeDomain, resolveWidget } from "@/lib/widget-access";
 import { getServerUser } from "@/lib/amplify/server";
 
 // CORS headers so client websites embedding widget.js can fetch their live settings
@@ -26,16 +27,12 @@ export async function GET(request) {
       );
     }
 
-    const cleanDomain = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-
-    // Query domain config from Postgres
-    const { rows } = await query(
-      "SELECT id, domain_name, agent_config FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
-      [`%${cleanDomain}%`]
-    );
-    const domRecord = rows[0] || null;
+    const domRecord = await resolveWidget(request, domain, searchParams.get("domain_id"));
+    if (!domRecord) return NextResponse.json({ error: "Widget unavailable" }, { status: 403, headers: corsHeaders });
 
     if (domRecord && domRecord.agent_config) {
+      // Live heartbeat: mark domain as connected when widget.js loads
+
       return NextResponse.json(
         {
           success: true,
@@ -89,7 +86,8 @@ export async function POST(request) {
       );
     }
 
-    const cleanDomain = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+    const cleanDomain = normalizeDomain(domain);
+    if (!cleanDomain || typeof config !== "object" || Array.isArray(config) || !/^#[0-9a-f]{6}$/i.test(config.color || "") || JSON.stringify(config).length > 12000) return NextResponse.json({ error: "Invalid configuration" }, { status: 400 });
 
     // Find and update the domain record with agent_config JSON
     const { rows } = await query(

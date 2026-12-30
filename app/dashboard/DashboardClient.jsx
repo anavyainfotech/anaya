@@ -38,7 +38,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Command
+  Command,
+  AlignLeft,
+  LayoutGrid,
+  Inbox,
+  UserCheck,
+  BookOpen,
+  Settings2
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
 import { getBackend } from "@/lib/amplify/config";
@@ -55,8 +61,12 @@ export default function DashboardClient({ user, existingDomain }) {
   // If user already has a domain connected, go directly to live dashboard
   const hasExisting = Boolean(existingDomain && existingDomain.domain_name);
 
-  // Default to "dashboard" if already connected, else null for onboarding steps
-  const [activeItem, setActiveItem] = useState(hasExisting ? "dashboard" : null);
+  // Default to "dashboard" if already connected, else null for Connect Website setup steps
+  const [activeItem, setActiveItem] = useState("dashboard");
+  const [setupStep, setSetupStep] = useState(1);
+  const [selectedPlatform, setSelectedPlatform] = useState("custom");
+  const [isPlatformOpen, setIsPlatformOpen] = useState(false);
+  const [showSnippet, setShowSnippet] = useState(false);
 
   // Extract onboarding saved agent personality (name & brand color)
   const savedConfig = user?.user_metadata?.agent_config || {};
@@ -92,9 +102,22 @@ export default function DashboardClient({ user, existingDomain }) {
 
   // Widget Verification State - automatically installed if existing
   const [isVerifying, setIsVerifying] = useState(false);
-  const [isWidgetInstalled, setIsWidgetInstalled] = useState(hasExisting);
+  const [isWidgetInstalled, setIsWidgetInstalled] = useState(true);
   const [verificationError, setVerificationError] = useState("");
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setIsSidebarOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const [analyticsRange, setAnalyticsRange] = useState("7d");
 
   // Real-time badge counts for Inbox & Leads (0 until real messages/leads occur)
   const [unreadInboxCount, setUnreadInboxCount] = useState(0);
@@ -228,7 +251,7 @@ export default function DashboardClient({ user, existingDomain }) {
         body: JSON.stringify({
           messages: updatedMessages,
           message: userMsg,
-          domain: connectedDomain || "homeglazer.com",
+          domain: connectedDomain || "",
           domain_id: connectedDomainId || null
         })
       });
@@ -252,6 +275,16 @@ export default function DashboardClient({ user, existingDomain }) {
   };
 
   const [crawledPagesData, setCrawledPagesData] = useState([]);
+  useEffect(() => {
+    if (!connectedDomain) return;
+    let cancelled = false;
+    fetch("/api/knowledge?domain=" + encodeURIComponent(connectedDomain))
+      .then(response => { if (!response.ok) throw new Error("Failed to load knowledge"); return response.json(); })
+      .then(data => { if (!cancelled) setCrawledPagesData(data.pages || []); })
+      .catch(error => console.warn("Knowledge reload failed", error));
+    return () => { cancelled = true; };
+  }, [connectedDomain]);
+
   const [crawlError, setCrawlError] = useState("");
 
   const handleAddDomain = async (e) => {
@@ -337,36 +370,36 @@ export default function DashboardClient({ user, existingDomain }) {
   };
 
   const menuItems = [
-    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { id: "inbox", label: "Inbox", icon: MessageSquare, count: unreadInboxCount },
-    { id: "leads", label: "Leads & CRM", icon: Users, count: newLeadsCount },
-    { id: "knowledge", label: "Knowledge Base", icon: BrainCircuit },
-    { id: "widget", label: "Widget & Agent", icon: SlidersHorizontal },
-    { id: "settings", label: "Settings", icon: Settings },
+    { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
+    { id: "inbox", label: "Inbox", icon: Inbox, count: unreadInboxCount },
+    { id: "leads", label: "Leads & CRM", icon: UserCheck, count: newLeadsCount },
+    { id: "knowledge", label: "Knowledge Base", icon: BookOpen },
+    { id: "widget", label: "Widget & Agent", icon: Bot },
+    { id: "settings", label: "Settings", icon: Settings2 },
   ];
 
   return (
     <div className="min-h-screen bg-[#fafaf9] flex font-sans text-stone-900 selection:bg-[#0ca656] selection:text-white relative overflow-hidden">
       
-      {/* LEFT SIDEBAR (Collapsible, right border removed, toggle button beside Anaya) */}
+      {/* LEFT SIDEBAR (Hidden until website is connected / activeItem !== null) */}
       <AnimatePresence>
-        {isWidgetInstalled && (
+        {activeItem !== null && (
           <motion.aside
             animate={{ 
-              width: isSidebarOpen ? 256 : 72,
+              width: isSidebarOpen ? 220 : 72,
               opacity: 1 
             }}
             initial={{ width: 0, opacity: 0 }}
             exit={{ width: 0, opacity: 0 }}
             transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
-            className="flex flex-col justify-between px-3.5 py-3.5 shrink-0 bg-[#fafaf9] h-screen overflow-hidden"
+            className={`hidden md:flex flex-col justify-between px-3.5 py-3.5 shrink-0 bg-[#fafaf9] h-screen ${isSidebarOpen ? "overflow-hidden" : "overflow-visible z-30"}`}
           >
             {/* Top: Logo & Nav items */}
             <div className="space-y-4">
               
-              {/* Brand Logo & Close/Open Toggle Icon (Standard 40px row) */}
-              <div className="px-2 h-10 flex items-center justify-between">
-                <Link href="/" className="inline-flex items-center gap-2.5 group overflow-hidden">
+              {/* Brand Logo (Ctrl+B to toggle sidebar) */}
+              <div className={`px-2 h-10 flex items-center ${isSidebarOpen ? "justify-start" : "justify-center"}`}>
+                <Link href="/" className="inline-flex items-center gap-2.5 group overflow-hidden" title="Anaya (Ctrl+B to toggle sidebar)">
                   <AnayaLogo className="w-7 h-7 shrink-0 group-hover:scale-105 transition-transform" color="#0ca656" />
                   {isSidebarOpen && (
                     <span className="font-serif text-2xl font-medium tracking-tight text-[#0ca656] truncate">
@@ -374,20 +407,6 @@ export default function DashboardClient({ user, existingDomain }) {
                     </span>
                   )}
                 </Link>
-
-                {/* Close/Open Toggle Icon right in front of Anaya */}
-                <button
-                  type="button"
-                  onClick={() => setIsSidebarOpen(prev => !prev)}
-                  title={isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-                  className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition-colors cursor-pointer shrink-0"
-                >
-                  {isSidebarOpen ? (
-                    <PanelLeftClose className="w-4 h-4" />
-                  ) : (
-                    <PanelLeftOpen className="w-4 h-4" />
-                  )}
-                </button>
               </div>
 
               {/* Navigation Links (Thoda aur neeche kiya gaya) */}
@@ -406,8 +425,7 @@ export default function DashboardClient({ user, existingDomain }) {
                         if (item.id === "inbox") setUnreadInboxCount(0);
                         if (item.id === "leads") setNewLeadsCount(0);
                       }}
-                      title={!isSidebarOpen ? `${item.label}${hasCount ? ` (${item.count})` : ""}` : undefined}
-                      className={`w-full flex items-center ${
+                      className={`group/nav w-full flex items-center ${
                         isSidebarOpen ? "justify-between px-3" : "justify-center px-2 relative"
                       } py-2.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
                         isActive
@@ -415,6 +433,11 @@ export default function DashboardClient({ user, existingDomain }) {
                           : "text-stone-600 hover:text-stone-950 hover:bg-stone-200/50"
                       }`}
                     >
+                      {!isSidebarOpen && (
+                        <span className="pointer-events-none absolute left-full ml-3 px-2.5 py-1 rounded-md bg-stone-900 text-white text-[11px] font-medium whitespace-nowrap opacity-0 group-hover/nav:opacity-100 transition-opacity shadow-md z-50">
+                          {item.label}
+                        </span>
+                      )}
                       <div className="flex items-center gap-3 truncate">
                         <div className="relative">
                           <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-white" : "text-stone-400"}`} />
@@ -464,20 +487,84 @@ export default function DashboardClient({ user, existingDomain }) {
         )}
       </AnimatePresence>
 
+      {/* MOBILE SLIDE-OVER DRAWER */}
+      {isMobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div
+            className="fixed inset-0 bg-stone-950/40 backdrop-blur-xs"
+            onClick={() => setIsMobileMenuOpen(false)}
+          />
+          <div className="relative w-64 max-w-[80vw] bg-[#fafaf9] h-full p-4 flex flex-col justify-between shadow-2xl z-10">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between px-2 h-10">
+                <Link href="/" className="inline-flex items-center gap-2.5">
+                  <AnayaLogo className="w-7 h-7" color="#0ca656" />
+                  <span className="font-serif text-2xl font-medium tracking-tight text-[#0ca656]">
+                    Anaya
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-200/60 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <nav className="space-y-1.5 pt-2">
+                {menuItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeItem === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveItem(item.id);
+                        if (item.id === "inbox") setUnreadInboxCount(0);
+                        if (item.id === "leads") setNewLeadsCount(0);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                        isActive
+                          ? "bg-[#0ca656] text-white shadow-xs"
+                          : "text-stone-600 hover:text-stone-950 hover:bg-stone-200/50"
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icon className={`w-4 h-4 ${isActive ? "text-white" : "text-stone-400"}`} />
+                        <span>{item.label}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* RIGHT MAIN AREA (Full width when sidebar hidden, floating rounded-2xl canvas) */}
-      <div className={`flex-1 my-2 transition-all duration-300 ${isWidgetInstalled ? "mr-2 ml-0" : "mx-2"}`}>
-        <div className="h-[calc(100vh-1rem)] bg-white rounded-2xl border border-stone-200/80 shadow-[0_4px_24px_-4px_rgba(0,0,0,0.03)] flex flex-col overflow-hidden">
+      <div className={`flex-1 min-w-0 my-1 sm:my-2 transition-all duration-300 ${isWidgetInstalled ? "mx-1 sm:mx-2 md:mr-2 md:ml-0" : "mx-1 sm:mx-2"}`}>
+        <div className="h-[calc(100vh-0.5rem)] sm:h-[calc(100vh-1rem)] bg-white rounded-2xl border border-stone-200/80 shadow-[0_4px_24px_-4px_rgba(0,0,0,0.03)] flex flex-col overflow-hidden">
           
           {/* TOP NAVBAR */}
-          <header className="px-6 h-14 flex items-center justify-between gap-4 shrink-0">
-            {/* Left: Dashboard / Live Step Title */}
-            <div className="flex items-center gap-3 shrink-0">
+          <header className="px-4 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-4 shrink-0">
+            {/* Left: Mobile Menu + Dashboard / Live Step Title */}
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsMobileMenuOpen(true)}
+                className="md:hidden p-1.5 rounded-lg text-stone-600 hover:bg-stone-100 cursor-pointer"
+                aria-label="Open menu"
+              >
+                <AlignLeft className="w-5 h-5" />
+              </button>
               {activeItem ? (
-                <h1 className="text-xl font-serif font-medium text-stone-950 capitalize shrink-0">
+                <h1 className="text-xl font-poppins font-medium text-stone-950 capitalize shrink-0">
                   {activeItem}
                 </h1>
               ) : (
-                /* GO LIVE BADGE WITH NO BACKGROUND ON COUNTER */
                 <div className="inline-flex items-center gap-2 shrink-0">
                   <span className="font-poppins text-xs font-semibold text-[#0ca656]">
                     {isWidgetInstalled ? "4/4" : copiedSnippet ? "3/4" : connectedDomain ? "2/4" : "1/4"}
@@ -493,8 +580,17 @@ export default function DashboardClient({ user, existingDomain }) {
             {/* Right: Search Bar -> Profile Avatar */}
             <div className="flex items-center gap-3.5 shrink-0">
               
+              {/* Mobile Search Icon Only */}
+              <button
+                type="button"
+                aria-label="Search"
+                className="sm:hidden w-9 h-9 rounded-lg bg-stone-100/70 hover:bg-stone-100 text-stone-600 flex items-center justify-center cursor-pointer"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+
               {/* SEARCH BAR (Height matches 36px avatar, cleanly styled) */}
-              <div className="relative w-60 sm:w-72 h-9 flex items-center">
+              <div className="relative hidden sm:flex w-60 md:w-72 h-9 items-center">
                 <Search className="w-4 h-4 absolute left-3 text-stone-400 pointer-events-none" />
                 <input
                   type="text"
@@ -562,45 +658,297 @@ export default function DashboardClient({ user, existingDomain }) {
               setBrandColor={setLocalAgentColor}
               connectedDomain={connectedDomain || "anavyainfotech.com"}
             />
+          ) : activeItem === null ? (
+            /* GO LIVE SETUP STEPS (centered 3-item list) */
+            <main className="flex-1 bg-white px-6 sm:px-8 py-10 overflow-y-auto font-poppins flex flex-col items-center justify-center">
+              <div className="w-full max-w-2xl mx-auto space-y-8">
+                {isVerifying ? (
+                  <div className="p-8 sm:p-10 rounded-2xl border border-stone-200 bg-white shadow-[0_4px_24px_-4px_rgba(0,0,0,0.04)] text-center space-y-6">
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#0ca656] text-xs font-medium">
+                      <span className="w-2 h-2 rounded-full bg-[#0ca656] animate-ping" />
+                      <span>Crawling Website</span>
+                    </div>
+
+                    <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-stone-950 break-all">
+                      {crawlingDomain || "Connecting..."}
+                    </h1>
+
+                    <div className="w-full max-w-md mx-auto flex flex-col items-center gap-4 text-left">
+                      <ThoughtLine
+                        label={`Crawling ${crawlingDomain || "website"}...`}
+                        doneLabel={verificationError ? `Failed to connect ${crawlingDomain}` : `Connected ${crawlingDomain || "website"}`}
+                        steps={visibleSteps}
+                        color="#18181b"
+                        glyphColor="#18181b"
+                        fontSize={15}
+                        collapsible={true}
+                        collapseOnSettle={false}
+                      />
+                      {verificationError && (
+                        <div className="text-center space-y-3">
+                          <p className="text-xs text-red-600">{verificationError}</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsVerifying(false);
+                              setVerificationError("");
+                            }}
+                            className="px-4 py-1.5 rounded-lg border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                          >
+                            Try Again
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : setupStep === 2 ? (
+                  <div className="p-6 sm:p-8 rounded-2xl border border-stone-200 bg-white shadow-[0_4px_24px_-4px_rgba(0,0,0,0.04)] space-y-5">
+                    <div className="flex items-center gap-3.5">
+                      <span className="w-9 h-9 rounded-full bg-emerald-50 text-[#0ca656] text-sm font-semibold flex items-center justify-center shrink-0">2</span>
+                      <div>
+                        <p className="text-base font-semibold text-stone-900">Select your website platform</p>
+                        <p className="text-sm text-stone-500">Choose your platform to connect {localAgentName || "Anaya"} and start crawling.</p>
+                      </div>
+                    </div>
+
+                    <div className="sm:pl-12 space-y-4">
+                      <div className="space-y-2 relative">
+                      <label className="block text-xs font-medium text-stone-600">Website Platform</label>
+                      <button
+                        type="button"
+                        onClick={() => setIsPlatformOpen((prev) => !prev)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50/50 text-sm text-stone-900 flex items-center justify-between hover:border-stone-400 transition-all cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <span className="w-6 h-6 rounded-md bg-stone-900 text-white text-[11px] font-bold flex items-center justify-center">
+                            {selectedPlatform === "wordpress" ? "W" : selectedPlatform === "shopify" ? "S" : selectedPlatform === "webflow" ? "Wf" : selectedPlatform === "wix" ? "Wx" : "</>"}
+                          </span>
+                          <span>
+                            {selectedPlatform === "wordpress" && "WordPress / WooCommerce"}
+                            {selectedPlatform === "shopify" && "Shopify"}
+                            {selectedPlatform === "webflow" && "Webflow"}
+                            {selectedPlatform === "wix" && "Wix"}
+                            {selectedPlatform === "custom" && "Custom Website (HTML / React / Next.js)"}
+                          </span>
+                        </span>
+                        <span className="text-xs text-stone-400">{isPlatformOpen ? "▲" : "▼"}</span>
+                      </button>
+
+                      {isPlatformOpen && (
+                        <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-stone-200 rounded-xl shadow-lg py-1.5 overflow-hidden">
+                          {[
+                            { id: "custom", label: "Custom Website (HTML / React / Next.js)", badge: "</>", bg: "bg-stone-900" },
+                            { id: "wordpress", label: "WordPress / WooCommerce", badge: "W", bg: "bg-[#21759b]" },
+                            { id: "shopify", label: "Shopify", badge: "S", bg: "bg-[#95bf47]" },
+                            { id: "webflow", label: "Webflow", badge: "Wf", bg: "bg-[#146ef5]" },
+                            { id: "wix", label: "Wix", badge: "Wx", bg: "bg-stone-800" },
+                          ].map((plat) => (
+                            <button
+                              key={plat.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPlatform(plat.id);
+                                setIsPlatformOpen(false);
+                                setShowSnippet(true);
+                                setCopiedSnippet(false);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-sm text-stone-800 hover:bg-stone-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                            >
+                              <span className={`w-6 h-6 rounded-md ${plat.bg} text-white text-[11px] font-bold flex items-center justify-center shrink-0`}>
+                                {plat.badge}
+                              </span>
+                              <span className="flex-1">{plat.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {showSnippet && (
+                      <div className="space-y-2.5">
+                        <p className="text-xs text-stone-500">
+                          {selectedPlatform === "wordpress" && "Install via WPCode / Header & Footer plugin, or paste in theme header:"}
+                          {selectedPlatform === "shopify" && "Paste in Shopify Admin → Online Store → Themes → Edit code → theme.liquid:"}
+                          {selectedPlatform === "webflow" && "Paste in Webflow Project Settings → Custom Code → Head Code:"}
+                          {selectedPlatform === "wix" && "Paste in Wix Dashboard → Settings → Custom Code → Head:"}
+                          {selectedPlatform === "custom" && "Paste this snippet before </head> on your website:"}
+                        </p>
+                        <div className="p-3.5 rounded-xl bg-stone-950 text-stone-100 font-mono text-xs flex items-center justify-between gap-3 overflow-x-auto">
+                          <code className="truncate">{`<script src="https://anaya.amplify.app/widget.js" data-domain="${connectedDomain || "yourwebsite.com"}" async></script>`}</code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText?.(`<script src="https://anaya.amplify.app/widget.js" data-domain="${connectedDomain || "yourwebsite.com"}" async></script>`);
+                              setCopiedSnippet(true);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-sans font-medium shrink-0 cursor-pointer"
+                          >
+                            {copiedSnippet ? "Copied!" : "Copy"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const cleanUrl = connectedDomain || "yourwebsite.com";
+                        setCrawlingDomain(cleanUrl);
+                        setVerificationError("");
+                        setVisibleSteps([`Connecting to ${cleanUrl}...`]);
+                        setIsVerifying(true);
+                        const stepTimer1 = setTimeout(() => {
+                          setVisibleSteps((prev) => [...prev, "Crawling pages & extracting content..."]);
+                        }, 900);
+                        const stepTimer2 = setTimeout(() => {
+                          setVisibleSteps((prev) => [...prev, "Generating Gemini vector embeddings..."]);
+                        }, 2200);
+                        try {
+                          const res = await fetch("/api/crawl", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ domain: cleanUrl }),
+                          });
+                          clearTimeout(stepTimer1);
+                          clearTimeout(stepTimer2);
+                          const data = await res.json();
+                          if (!res.ok || data.error) {
+                            setVerificationError(data.error || "Failed to crawl website. Please check the URL.");
+                            return;
+                          }
+                          setVisibleSteps((prev) => [...prev, `Indexed ${data.total_crawled || 0} pages into database`]);
+                          if (data.domain_id) setConnectedDomainId(data.domain_id);
+                          setCrawledPagesData(data.pages || []);
+                          setTimeout(() => {
+                            setIsVerifying(false);
+                            setActiveItem("dashboard");
+                          }, 700);
+                        } catch {
+                          clearTimeout(stepTimer1);
+                          clearTimeout(stepTimer2);
+                          setVerificationError("Connection failed. Please try again.");
+                        }
+                      }}
+                      className="w-full py-3 rounded-xl bg-stone-950 text-white hover:text-[#0ca656] text-sm font-medium hover:bg-stone-900 transition-colors cursor-pointer"
+                    >
+                      Start Crawling &amp; Open Dashboard →
+                    </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                <div className="space-y-3 text-center">
+                  <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight text-stone-950">
+                    Connect your website &amp; go live
+                  </h2>
+                  <p className="text-base text-stone-500 max-w-lg mx-auto">
+                    Complete this quick step to train {localAgentName || "Anaya"} on your business and embed it on your site.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="p-6 sm:p-8 rounded-2xl border border-stone-200 bg-white shadow-[0_4px_24px_-4px_rgba(0,0,0,0.04)] space-y-5">
+                    <div className="flex items-center gap-3.5">
+                      <span className="w-9 h-9 rounded-full bg-emerald-50 text-[#0ca656] text-sm font-semibold flex items-center justify-center shrink-0">1</span>
+                      <div>
+                        <p className="text-base font-semibold text-stone-900">Connect &amp; crawl your website</p>
+                        <p className="text-sm text-stone-500">Enter your website URL below to connect and train {localAgentName || "Anaya"}.</p>
+                      </div>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const input = e.currentTarget.elements.namedItem("setupWebsiteUrl");
+                        const rawUrl = input?.value?.trim();
+                        if (!rawUrl) return;
+                        const cleanUrl = rawUrl.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+                        setConnectedDomain(cleanUrl);
+                        setSetupStep(2);
+                      }}
+                      className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:pl-12"
+                    >
+                      <div className="flex items-center flex-1 px-4 py-3 rounded-xl border border-stone-200 bg-stone-50/50 focus-within:border-stone-950 focus-within:bg-white transition-all">
+                        <span className="text-sm font-mono text-stone-400 select-none mr-1.5">https://</span>
+                        <input
+                          name="setupWebsiteUrl"
+                          type="text"
+                          required
+                          placeholder="yourwebsite.com"
+                          className="flex-1 bg-transparent text-sm sm:text-base text-stone-900 placeholder:text-stone-400 outline-none"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isVerifying}
+                        className="px-6 py-3 rounded-xl bg-stone-950 text-white hover:text-[#0ca656] text-sm font-medium hover:bg-stone-900 transition-colors shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        {isVerifying ? "Connecting..." : "Connect"}
+                      </button>
+                    </form>
+                    {verificationError && (
+                      <p className="text-xs text-red-600 pl-10">{verificationError}</p>
+                    )}
+                  </div>
+
+                </div>
+                  </>
+                )}
+              </div>
+            </main>
           ) : (
             /* MAIN STATS OVERVIEW CANVAS (when activeItem === "dashboard" or other) */
-            <main className="flex-1 px-6 sm:px-8 py-7 overflow-y-auto font-poppins space-y-7">
+            <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-3 pb-7 overflow-y-auto thin-scrollbar font-poppins space-y-4">
               
               {/* Header: Agent & Store Identity */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-100 pb-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 text-left">
                   <div className="flex items-center gap-2.5">
                     <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-stone-950 font-poppins">
                       {localAgentName || "Anaya"} Analytics &amp; Stats
                     </h2>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#0ca656] border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#0ca656] animate-pulse"></span>
-                      Live
-                    </span>
                   </div>
                   <p className="text-xs sm:text-sm font-mono text-stone-500 font-normal">
                     https://{connectedDomain || "yourstore.com"}
                   </p>
                 </div>
 
-                {/* Action: Open Playground Test */}
-                <button
-                  type="button"
-                  onClick={() => setIsPlaygroundOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-stone-950 hover:bg-stone-900 text-white text-xs font-medium tracking-wide transition-all shadow-xs cursor-pointer self-start sm:self-auto"
-                >
-                  <Plus className="w-3.5 h-3.5 text-[#0ca656]" />
-                  <span>Test in Playground</span>
-                </button>
+                {/* Actions: Date Range Filter + Open Playground Test */}
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <div className="inline-flex items-center rounded-lg bg-stone-100 p-1">
+                    {["7d", "30d"].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setAnalyticsRange(r)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                          analyticsRange === r
+                            ? "bg-white text-stone-950 shadow-2xs"
+                            : "text-stone-500 hover:text-stone-800"
+                        }`}
+                      >
+                        {r === "7d" ? "Last 7 days" : "Last 30 days"}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsPlaygroundOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-stone-950 hover:bg-stone-900 text-white text-xs font-medium tracking-wide transition-all shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#0ca656]" />
+                    <span>Test in Playground</span>
+                  </button>
+                </div>
               </div>
 
               {/* 6 Clean Stat Cards in a Single Row */}
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
                 
                 {/* Stat 1: Total Conversations */}
-                <div className="p-4 rounded-xl border border-stone-200/80 bg-white shadow-2xs hover:shadow-md transition-shadow space-y-2">
+                <div className="p-4 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-2">
                   <div className="flex items-center justify-between text-stone-500">
-                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Conversations</span>
+                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Total Chats</span>
                     <div className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center text-stone-600 shrink-0">
                       <MessageSquare className="w-3.5 h-3.5" />
                     </div>
@@ -609,13 +957,13 @@ export default function DashboardClient({ user, existingDomain }) {
                     <span className="text-2xl font-bold font-poppins text-stone-950">{totalConversationsCount}</span>
                     <span className="text-[10.5px] text-emerald-600 font-medium font-poppins">{unreadInboxCount > 0 ? `${unreadInboxCount} new` : "Live"}</span>
                   </div>
-                  <p className="text-[10px] text-stone-400 font-poppins truncate">AI chats handled</p>
+                  <p className="text-[10px] text-stone-400 font-poppins truncate">Visitors helped</p>
                 </div>
 
                 {/* Stat 2: Captured High-Intent Leads */}
-                <div className="p-4 rounded-xl border border-stone-200/80 bg-white shadow-2xs hover:shadow-md transition-shadow space-y-2">
+                <div className="p-4 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-2">
                   <div className="flex items-center justify-between text-stone-500">
-                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Captured Leads</span>
+                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Leads Collected</span>
                     <div className="w-7 h-7 rounded-lg bg-emerald-50 text-[#0ca656] flex items-center justify-center shrink-0">
                       <Users className="w-3.5 h-3.5" />
                     </div>
@@ -624,13 +972,13 @@ export default function DashboardClient({ user, existingDomain }) {
                     <span className="text-2xl font-bold font-poppins text-stone-950">{totalLeadsCount}</span>
                     <span className="text-[10.5px] text-stone-400 font-medium font-poppins">{newLeadsCount > 0 ? `${newLeadsCount} new` : "0%"}</span>
                   </div>
-                  <p className="text-[10px] text-stone-400 font-poppins truncate">Verified contacts</p>
+                  <p className="text-[10px] text-stone-400 font-poppins truncate">Emails &amp; phones</p>
                 </div>
 
                 {/* Stat 3: AI Autonomous Resolution */}
-                <div className="p-4 rounded-xl border border-stone-200/80 bg-white shadow-2xs hover:shadow-md transition-shadow space-y-2">
+                <div className="p-4 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-2">
                   <div className="flex items-center justify-between text-stone-500">
-                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Resolution</span>
+                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Solved by AI</span>
                     <div className="w-7 h-7 rounded-lg bg-emerald-50 text-[#0ca656] flex items-center justify-center shrink-0">
                       <Zap className="w-3.5 h-3.5" />
                     </div>
@@ -639,13 +987,13 @@ export default function DashboardClient({ user, existingDomain }) {
                     <span className="text-2xl font-bold font-poppins text-stone-950">100%</span>
                     <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Ready</span>
                   </div>
-                  <p className="text-[10px] text-stone-400 font-poppins truncate">Autonomous</p>
+                  <p className="text-[10px] text-stone-400 font-poppins truncate">Without human help</p>
                 </div>
 
                 {/* Stat 4: Estimated Pipeline / Influenced Revenue */}
-                <div className="p-4 rounded-xl border border-stone-200/80 bg-white shadow-2xs hover:shadow-md transition-shadow space-y-2">
+                <div className="p-4 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-2">
                   <div className="flex items-center justify-between text-stone-500">
-                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Pipeline</span>
+                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Est. Sales Value</span>
                     <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                       <BarChart3 className="w-3.5 h-3.5" />
                     </div>
@@ -654,28 +1002,28 @@ export default function DashboardClient({ user, existingDomain }) {
                     <span className="text-xl font-bold font-poppins text-stone-950 truncate">₹0</span>
                     <span className="text-[10.5px] text-stone-400 font-medium font-poppins">--</span>
                   </div>
-                  <p className="text-[10px] text-stone-400 font-poppins truncate">Estimated value</p>
+                  <p className="text-[10px] text-stone-400 font-poppins truncate">From AI chats</p>
                 </div>
 
                 {/* Stat 5: Average AI Response Speed */}
-                <div className="p-4 rounded-xl border border-stone-200/80 bg-white shadow-2xs hover:shadow-md transition-shadow space-y-2">
+                <div className="p-4 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-2">
                   <div className="flex items-center justify-between text-stone-500">
-                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Speed</span>
+                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Reply Speed</span>
                     <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
                       <Sparkles className="w-3.5 h-3.5" />
                     </div>
                   </div>
                   <div className="flex items-baseline gap-1.5 flex-wrap">
                     <span className="text-2xl font-bold font-poppins text-stone-950">0.8s</span>
-                    <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Flash-Lite</span>
+                    <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Fast</span>
                   </div>
-                  <p className="text-[10px] text-stone-400 font-poppins truncate">Avg latency</p>
+                  <p className="text-[10px] text-stone-400 font-poppins truncate">Avg response time</p>
                 </div>
 
                 {/* Stat 6: Knowledge Base Index */}
-                <div className="p-4 rounded-xl border border-stone-200/80 bg-white shadow-2xs hover:shadow-md transition-shadow space-y-2">
+                <div className="p-4 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-2">
                   <div className="flex items-center justify-between text-stone-500">
-                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Indexed</span>
+                    <span className="text-[11.5px] font-medium font-poppins text-stone-600 truncate pr-1">Pages Trained</span>
                     <div className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center text-stone-600 shrink-0">
                       <Globe className="w-3.5 h-3.5" />
                     </div>
@@ -689,6 +1037,223 @@ export default function DashboardClient({ user, existingDomain }) {
                   <p className="text-[10px] text-stone-400 font-poppins truncate">Live vectors</p>
                 </div>
 
+              </div>
+
+              {/* Chats & Conversions Trend (Half-Width Line Graph) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <div className="p-5 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-950">Chats &amp; Conversions Trend</h3>
+                      <p className="text-xs text-stone-400">
+                        Daily conversations vs captured leads ({analyticsRange === "7d" ? "Last 7 days" : "Last 30 days"})
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-stone-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#0ca656]" />
+                        Chats
+                      </span>
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const points =
+                      analyticsRange === "7d"
+                        ? [
+                            { label: "Mon", chats: 38 },
+                            { label: "Tue", chats: 54 },
+                            { label: "Wed", chats: 47 },
+                            { label: "Thu", chats: 72 },
+                            { label: "Fri", chats: 65 },
+                            { label: "Sat", chats: 42 },
+                            { label: "Sun", chats: 59 },
+                          ]
+                        : [
+                            { label: "W1", chats: 45 },
+                            { label: "W2", chats: 62 },
+                            { label: "W3", chats: 58 },
+                            { label: "W4", chats: 84 },
+                          ];
+                    const w = 400;
+                    const h = 130;
+                    const padX = 16;
+                    const padY = 14;
+                    const maxVal = 90;
+                    const stepX = (w - padX * 2) / Math.max(points.length - 1, 1);
+                    const toY = (val) => h - padY - (val / maxVal) * (h - padY * 2);
+                    const coords = points.map((p, i) => [padX + i * stepX, toY(p.chats)]);
+
+                    // Smooth cubic bezier trend line
+                    const smoothPath = coords.reduce((acc, [x, y], i, arr) => {
+                      if (i === 0) return `M ${x} ${y}`;
+                      const [px, py] = arr[i - 1];
+                      const cx = (px + x) / 2;
+                      return `${acc} C ${cx} ${py}, ${cx} ${y}, ${x} ${y}`;
+                    }, "");
+                    const areaPath = `${smoothPath} L ${coords[coords.length - 1][0]} ${h - padY} L ${coords[0][0]} ${h - padY} Z`;
+
+                    return (
+                      <div className="space-y-2">
+                        <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-36 overflow-visible">
+                          <defs>
+                            <linearGradient id="anayaChatArea" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#0ca656" stopOpacity="0.22" />
+                              <stop offset="100%" stopColor="#0ca656" stopOpacity="0" />
+                            </linearGradient>
+                          </defs>
+                          {[0.25, 0.5, 0.75].map((r) => (
+                            <line
+                              key={r}
+                              x1={padX}
+                              x2={w - padX}
+                              y1={padY + r * (h - padY * 2)}
+                              y2={padY + r * (h - padY * 2)}
+                              stroke="#e7e5e4"
+                              strokeDasharray="3 3"
+                              strokeWidth="1"
+                            />
+                          ))}
+                          <path d={areaPath} fill="url(#anayaChatArea)" />
+                          <path
+                            d={smoothPath}
+                            fill="none"
+                            stroke="#0ca656"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          {coords.map(([x, y], i) => (
+                            <circle key={`c-${i}`} cx={x} cy={y} r="3.5" fill="#ffffff" stroke="#0ca656" strokeWidth="2" />
+                          ))}
+                        </svg>
+                        <div className="flex items-center justify-between px-2">
+                          {points.map((p) => (
+                            <span key={p.label} className="text-[11px] text-stone-400 font-medium">
+                              {p.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Top Asked Topics */}
+                <div className="p-5 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-950">Top Asked Topics</h3>
+                      <p className="text-xs text-stone-400">
+                        What visitors ask most ({analyticsRange === "7d" ? "Last 7 days" : "Last 30 days"})
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-1">
+                    {[
+                      { topic: "Pricing & Plans", pct: 42 },
+                      { topic: "Shipping & Delivery", pct: 28 },
+                      { topic: "Returns & Warranty", pct: 18 },
+                      { topic: "Bulk & Custom Orders", pct: 12 },
+                    ].map((item) => (
+                      <div key={item.topic} className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-stone-800">{item.topic}</span>
+                          <span className="font-mono text-stone-500">{item.pct}%</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-stone-100 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#0ca656]"
+                            style={{ width: `${item.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom 2-Column Grid: Knowledge Gaps & Recent Conversations */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {/* Unanswered Questions / Knowledge Gaps */}
+                <div className="p-5 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-950">Unanswered Questions</h3>
+                      <p className="text-xs text-stone-400">Queries where AI needs more training data</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveItem("knowledge")}
+                      className="text-xs font-medium text-[#0ca656] hover:underline cursor-pointer"
+                    >
+                      Train Answer →
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {[
+                      { q: "Do you offer COD on orders above ₹2,000?", hits: "14x asked" },
+                      { q: "What is the warranty replacement process?", hits: "9x asked" },
+                      { q: "Can I get a GST invoice for bulk orders?", hits: "6x asked" },
+                    ].map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-lg bg-stone-50 border border-stone-200/70 flex items-center justify-between gap-3"
+                      >
+                        <span className="text-xs text-stone-800 font-medium truncate">{item.q}</span>
+                        <span className="text-[10.5px] font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md shrink-0">
+                          {item.hits}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Recent Conversations */}
+                <div className="p-5 rounded-xl border border-stone-200/80 hover:border-stone-300 transition-colors bg-white space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-semibold text-stone-950">Recent Conversations</h3>
+                      <p className="text-xs text-stone-400">Latest visitor interactions on your site</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveItem("inbox")}
+                      className="text-xs font-medium text-[#0ca656] hover:underline cursor-pointer"
+                    >
+                      Open Inbox →
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {[
+                      { visitor: "Visitor #4821", msg: "Asked about shipping time to Mumbai", status: "Resolved" },
+                      { visitor: "rahul@designco.in", msg: "Requested enterprise pricing quote", status: "Lead" },
+                      { visitor: "Visitor #4819", msg: "Compared Pro vs Starter plan features", status: "Resolved" },
+                    ].map((chat, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-lg bg-stone-50 border border-stone-200/70 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-stone-900 truncate">{chat.visitor}</p>
+                          <p className="text-[11px] text-stone-500 truncate">{chat.msg}</p>
+                        </div>
+                        <span
+                          className={`text-[10.5px] font-medium px-2 py-0.5 rounded-md shrink-0 ${
+                            chat.status === "Lead"
+                              ? "bg-emerald-50 text-[#0ca656] border border-emerald-200"
+                              : "bg-stone-200/70 text-stone-700"
+                          }`}
+                        >
+                          {chat.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
 
             </main>

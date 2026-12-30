@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 
 // Baseline leads data (Empty by default until real visitor contacts are captured)
-const getBaseLeads = (domainName = "anavyainfotech.com") => [];
+
 
 export default function LeadsView({ 
   agentName = "Anaya", 
@@ -27,9 +27,15 @@ export default function LeadsView({
 }) {
   const [leads, setLeads] = useState(() => []);
 
-  // Leads state (ready for Postgres API integration)
+  const loadLeads = async () => {
+    const response = await fetch("/api/leads?domain=" + encodeURIComponent(connectedDomain));
+    if (!response.ok) throw new Error("Could not load leads");
+    const data = await response.json();
+    setLeads(data.leads.map(l => ({ ...l, phone: l.phone || "", email: l.email || "", company: l.company || "", estimatedValue: l.estimated_value || "0", sourcePage: l.source_page || "", capturedAt: new Date(l.captured_at).toLocaleString() })));
+  };
   useEffect(() => {
-    // Placeholder for Postgres /api/leads fetch
+    setLeads([]);
+    loadLeads().catch(error => console.error(error));
   }, [connectedDomain]);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortOrder, setSortOrder] = useState("new"); // "new" | "old"
@@ -68,38 +74,23 @@ export default function LeadsView({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleStatusChange = (leadId, newStatus) => {
-    setLeads((prev) =>
-      prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l))
-    );
+  const mutateLead = async (method, body, id) => {
+    const response = await fetch("/api/leads?domain=" + encodeURIComponent(connectedDomain) + (id ? "&id=" + encodeURIComponent(id) : ""), {
+      method, headers: { "Content-Type": "application/json" },
+      ...(body ? { body: JSON.stringify({ ...body, domain: connectedDomain }) } : {})
+    });
+    if (!response.ok) throw new Error("Could not save lead");
+    await loadLeads();
   };
-
-  const handleDeleteLead = (leadId) => {
-    setLeads((prev) => prev.filter((l) => l.id !== leadId));
-  };
-
-  const handleResetData = () => {
-    setLeads(getBaseLeads(connectedDomain));
-  };
-
-  const handleCreateLead = (e) => {
+  const handleStatusChange = (id, status) => mutateLead("PATCH", { id, status }).catch(e => alert(e.message));
+  const handleDeleteLead = (id) => mutateLead("DELETE", null, id).catch(e => alert(e.message));
+  const handleResetData = () => loadLeads().catch(e => alert(e.message));
+  const handleCreateLead = async (e) => {
     e.preventDefault();
     if (!newLeadName.trim() || !newLeadPhone.trim()) return;
-
-    const newLead = {
-      id: `lead-${Date.now()}`,
-      name: newLeadName.trim(),
-      phone: newLeadPhone.trim(),
-      email: newLeadEmail.trim() || "not_provided@client.com",
-      company: newLeadCompany.trim() || "Direct Customer",
-      status: "new",
-      estimatedValue: newLeadValue.trim() ? `₹${newLeadValue.trim().replace(/^₹/, "")}` : "₹2,500",
-      sourcePage: `https://${connectedDomain}/manual`,
-      notes: newLeadNotes.trim() || "Added via dashboard.",
-      capturedAt: "Just now"
-    };
-
-    setLeads([newLead, ...leads]);
+    try {
+      await mutateLead("POST", { name: newLeadName, phone: newLeadPhone, email: newLeadEmail, company: newLeadCompany, estimatedValue: newLeadValue, notes: newLeadNotes });
+    } catch (error) { alert(error.message); return; }
     setIsAddModalOpen(false);
 
     // Reset Form

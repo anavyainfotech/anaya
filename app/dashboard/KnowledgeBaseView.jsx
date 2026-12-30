@@ -27,31 +27,41 @@ import {
   FileCheck2
 } from "lucide-react";
 
-// Baseline Knowledge Pages (Empty by default until user crawls or adds pages)
-const getBaseKnowledgePages = (domainName = "anavyainfotech.com") => [];
+const EMPTY_PAGES = [];
+async function fetchKnowledgePages(domain, signal) {
+  const response = await fetch("/api/knowledge?domain=" + encodeURIComponent(domain), { signal });
+  if (!response.ok) throw new Error("Could not load knowledge base");
+  const { pages: records } = await response.json();
+  return records.map(p => ({
+    id: p.id, title: p.title || p.url, url: p.url,
+    type: p.url.startsWith("file://") ? "File" : p.url.includes("/faqs#") ? "FAQs" : p.url.includes("/note#") ? "Text" : "Website",
+    charCount: (p.char_count || 0) + " chars",
+    vectorsCount: p.indexed ? 1 : 0, status: p.indexed ? "Indexed" : "Pending",
+    lastSynced: new Date(p.created_at).toLocaleString(),
+    summary: (p.markdown_content || "").slice(0, 150)
+  }));
+}
 
 export default function KnowledgeBaseView({
   agentName = "Anaya",
   brandColor = "#0ca656",
   connectedDomain = "anavyainfotech.com",
-  crawledPages = []
+  crawledPages = EMPTY_PAGES
 }) {
-  const [pages, setPages] = useState(() => {
-    if (crawledPages && crawledPages.length > 0) {
-      return crawledPages.map((p, idx) => ({
-        id: p.id || `crawl-${idx}`,
-        title: p.title || p.url,
-        url: p.url,
-        type: "Website",
-        charCount: `${p.char_count || p.markdown?.length || 1200} chars`,
-        vectorsCount: Math.max(1, Math.round((p.char_count || 1200) / 700)),
-        status: "Indexed",
-        lastSynced: "Just now",
-        summary: (p.markdown || "").slice(0, 150) + "..."
-      }));
-    }
-    return [];
-  });
+  const [pages, setPages] = useState([]);
+  const [loadError, setLoadError] = useState("");
+  const reloadPages = async () => {
+    setPages(await fetchKnowledgePages(connectedDomain));
+    setLoadError("");
+  };
+  useEffect(() => {
+    if (!connectedDomain) return;
+    const controller = new AbortController();
+    fetchKnowledgePages(connectedDomain, controller.signal)
+      .then(records => { if (!controller.signal.aborted) { setPages(records); setLoadError(""); } })
+      .catch(error => { if (!controller.signal.aborted) setLoadError(error.message); });
+    return () => controller.abort();
+  }, [connectedDomain, crawledPages]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sortOrder, setSortOrder] = useState("new"); // "new" | "old"
@@ -193,21 +203,7 @@ export default function KnowledgeBaseView({
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || "Indexing failed");
 
-      if (data.records && data.records.length > 0) {
-        const formattedNewPages = data.records.map((r, i) => ({
-          id: r.id || `kb-saved-${Date.now()}-${i}`,
-          title: r.title || "Indexed Knowledge",
-          url: r.url || `https://${connectedDomain}`,
-          type: activeModalType === "website" ? "Website" : activeModalType === "file" ? "File" : activeModalType === "faqs" ? "FAQs" : "Text",
-          charCount: `${r.char_count || r.markdown_content?.length || 1000} chars`,
-          vectorsCount: Math.max(1, Math.round((r.char_count || 1000) / 600)),
-          status: "Indexed",
-          lastSynced: "Just now",
-          summary: (r.markdown_content || "").slice(0, 150) + "..."
-        }));
-
-        setPages((prev) => [...formattedNewPages, ...prev]);
-      }
+      await reloadPages();
 
       // Reset fields
       setWebsiteUrl("");
@@ -243,24 +239,23 @@ export default function KnowledgeBaseView({
   }, [pages, searchQuery, sortOrder]);
 
   const handleDeletePage = async (id) => {
-    setPages((prev) => prev.filter((p) => p.id !== id));
     try {
-      await fetch(`/api/knowledge?id=${id}`, { method: "DELETE" });
-    } catch (err) {
-      // silent delete fallback
-    }
+      const res = await fetch("/api/knowledge?id=" + encodeURIComponent(id), { method: "DELETE" });
+      if (!res.ok) throw new Error("Could not delete knowledge");
+      await reloadPages();
+    } catch (error) { setLoadError(error.message); }
   };
 
-  const handleResetData = () => {
+  const handleResetData = async () => {
     setIsSyncing(true);
-    setTimeout(() => {
-      setPages(getBaseKnowledgePages(connectedDomain));
-      setIsSyncing(false);
-    }, 600);
+    try { await reloadPages(); } catch (error) { setLoadError(error.message); }
+    finally { setIsSyncing(false); }
   };
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-white font-poppins relative">
+      {loadError && <div role="alert" className="px-4 py-2 text-sm text-red-700 bg-red-50">{loadError}</div>}
+
       
       {/* Top Filter & Action Bar (Matching exact h-9 & rounded-md UI) */}
       <div className="p-4 border-b border-stone-100 flex flex-wrap items-center justify-between gap-3 shrink-0">

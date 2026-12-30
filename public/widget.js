@@ -613,7 +613,7 @@
           const nameEl = document.querySelector("#anaya-widget-window div[style*='font-size:14px']");
           if (nameEl) nameEl.textContent = c.name;
         }
-        if (c.color) {
+        if (/^#[0-9a-f]{6}$/i.test(c.color || "")) {
           brandColor = c.color;
           triggerBtn.style.backgroundColor = c.color;
           const starburstHeader = document.querySelector("#anaya-widget-window div[style*='width:28px']");

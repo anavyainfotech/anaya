@@ -14,7 +14,7 @@ export async function GET(request) {
     if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const clean = domain?.replace(/^https?:\/\//i, "").replace(/\/$/, "") || null;
     const { rows: pages } = await query(
-      `SELECT p.id, p.domain_id, p.url, p.title, p.markdown_content, p.char_count, p.created_at
+      `SELECT p.id, p.domain_id, p.url, p.title, p.markdown_content, p.char_count, p.created_at, (p.embedding IS NOT NULL) AS indexed
        FROM crawled_pages p JOIN domains d ON d.id = p.domain_id
        WHERE d.user_id = $1 AND ($2::text IS NULL OR d.domain_name = $2)
        ORDER BY p.created_at DESC`, [user.id, clean]
