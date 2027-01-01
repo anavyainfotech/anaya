@@ -185,11 +185,24 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
 ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice(0, 6000) : ""}`;
 
     // 4. Generate response using Auto-Fallback Chain
-    const result = await generateChatResponse({
-      systemPrompt,
-      messages,
-      contextDocs,
-    });
+    let result;
+    try {
+      result = await generateChatResponse({ systemPrompt, messages, contextDocs });
+    } catch (error) {
+      if (error.status !== 503 && !/Gemini API authentication failed/i.test(error.message || "")) throw error;
+      const isGreeting = /^(hi|hello|hey|namaste|hola|hii)[\s!.]*$/i.test(latestUserMessage.trim());
+      const terms = latestUserMessage.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(term => term.length >= 4);
+      const links = contextDocs.filter(doc => {
+        try {
+          const url = new URL(doc.url);
+          return ["http:", "https:"].includes(url.protocol) && url.host === cleanDomain && terms.some(term => `${doc.title || ""} ${doc.markdown_content || ""}`.toLowerCase().includes(term));
+        } catch { return false; }
+      }).slice(0, 2);
+      const message = isGreeting
+        ? `Hello! I'm ${agentName}. The AI service is temporarily unavailable, but our team can help with your questions.`
+        : `The AI service is temporarily unavailable. ${links.length ? "You can find related information on these pages:\n" + links.map(doc => `${doc.title || "Website"}: ${doc.url}`).join("\n") : "Please try again shortly."} You may also share your email or phone number for a follow-up.`;
+      result = { text: message, modelUsed: "knowledge-fallback" };
+    }
 
     const aiReply = result.text;
     if (preview) return NextResponse.json({ reply: aiReply, model: result.modelUsed, ...detectIntentAndSentiment(latestUserMessage) }, { headers: corsHeaders });
