@@ -1,23 +1,14 @@
 import { NextResponse } from "next/server";
+import { resolveWidget } from "@/lib/widget-access";
 import { query } from "@/lib/db";
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    let domain_id = searchParams.get("domain_id");
-    let domain = searchParams.get("domain") || "";
-
-    if (!domain_id && domain) {
-      const clean = domain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-      const { rows } = await query(
-        "SELECT id, domain_name FROM domains WHERE domain_name ILIKE $1 LIMIT 1",
-        [`%${clean}%`]
-      );
-      if (rows[0]?.id) {
-        domain_id = rows[0].id;
-      }
-    }
-
+    const domain = searchParams.get("domain") || "";
+    const record = await resolveWidget(request, domain, searchParams.get("domain_id"));
+    if (!record) return NextResponse.json({ error: "Widget unavailable" }, { status: 403 });
+    const domain_id = record.id;
     if (domain_id) {
       // Fetch crawled pages or product titles for this website
       const { rows: pages } = await query(
@@ -75,7 +66,7 @@ export async function GET(request) {
         { label: "Book a Discovery Call with Our Team", query: "How can I schedule a discovery meeting or speak with an expert?" }
       ]
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json({
       suggestions: [
         { label: "Website & Custom Web App Development", query: "Tell me about your web development services" },

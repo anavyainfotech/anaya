@@ -10,6 +10,13 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
+async function publicConfig(record) {
+  const user = await getServerUser();
+  if (user?.id === record.user_id) return record.agent_config;
+  const { name, color, welcomeGreeting, pillButtonText, isVoiceEnabled, widgetPosition, suggestedQuestions } = record.agent_config;
+  return { name, color, welcomeGreeting, pillButtonText, isVoiceEnabled, widgetPosition, suggestedQuestions };
+}
+
 export async function OPTIONS() {
   return NextResponse.json({}, { headers: corsHeaders });
 }
@@ -36,7 +43,7 @@ export async function GET(request) {
       return NextResponse.json(
         {
           success: true,
-          config: domRecord.agent_config,
+          config: await publicConfig(domRecord),
           domain_id: domRecord.id,
         },
         { headers: corsHeaders }
@@ -65,7 +72,7 @@ export async function GET(request) {
   } catch (err) {
     console.error("Widget Config GET Error:", err);
     return NextResponse.json(
-      { error: err.message },
+      { error: "Widget configuration unavailable" },
       { status: 500, headers: corsHeaders }
     );
   }
@@ -76,7 +83,8 @@ export async function POST(request) {
   try {
     const user = await getServerUser();
     if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     const { domain, config } = body;
 
     if (!domain || !config) {
@@ -89,6 +97,8 @@ export async function POST(request) {
     const cleanDomain = normalizeDomain(domain);
     if (!cleanDomain || typeof config !== "object" || Array.isArray(config) || !/^#[0-9a-f]{6}$/i.test(config.color || "") || JSON.stringify(config).length > 12000) return NextResponse.json({ error: "Invalid configuration" }, { status: 400 });
 
+    if ([config.name, config.welcomeGreeting, config.pillButtonText, config.systemPrompt].some(v => v != null && typeof v !== "string") || (config.allowedDomains != null && (!Array.isArray(config.allowedDomains) || config.allowedDomains.some(v => !normalizeDomain(v))))) return NextResponse.json({ error: "Invalid configuration" }, { status: 400 });
+
     // Find and update the domain record with agent_config JSON
     const { rows } = await query(
       "SELECT id FROM domains WHERE domain_name = $1 AND user_id = $2 LIMIT 1",
@@ -99,7 +109,7 @@ export async function POST(request) {
     if (!existingDomain) return NextResponse.json({ error: "Domain not found" }, { status: 404 });
     if (existingDomain) {
       await query(
-        "UPDATE domains SET agent_config = $1 WHERE id = $2",
+        "UPDATE domains SET agent_config = COALESCE(agent_config, '{}'::jsonb) || $1::jsonb WHERE id = $2",
         [JSON.stringify(config), existingDomain.id]
       );
     }
@@ -111,7 +121,7 @@ export async function POST(request) {
   } catch (err) {
     console.error("Widget Config POST Error:", err);
     return NextResponse.json(
-      { error: err.message },
+      { error: "Widget configuration unavailable" },
       { status: 500, headers: corsHeaders }
     );
   }

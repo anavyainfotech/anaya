@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { 
   Search, 
   Download, 
@@ -14,7 +14,8 @@ import {
   RefreshCw,
   X,
   Trash2,
-  ChevronDown
+  ChevronDown,
+  MoreHorizontal
 } from "lucide-react";
 
 // Baseline leads data (Empty by default until real visitor contacts are captured)
@@ -23,23 +24,28 @@ import {
 export default function LeadsView({ 
   agentName = "Anaya", 
   brandColor = "#0ca656", 
-  connectedDomain = "anavyainfotech.com" 
+  connectedDomain = "anavyainfotech.com",
+  onViewTranscript
 }) {
   const [leads, setLeads] = useState(() => []);
 
-  const loadLeads = async () => {
+  const loadLeads = useCallback(async () => {
+    if (!connectedDomain) return;
     const response = await fetch("/api/leads?domain=" + encodeURIComponent(connectedDomain));
     if (!response.ok) throw new Error("Could not load leads");
     const data = await response.json();
     setLeads(data.leads.map(l => ({ ...l, phone: l.phone || "", email: l.email || "", company: l.company || "", estimatedValue: l.estimated_value || "0", sourcePage: l.source_page || "", capturedAt: new Date(l.captured_at).toLocaleString() })));
-  };
-  useEffect(() => {
-    setLeads([]);
-    loadLeads().catch(error => console.error(error));
   }, [connectedDomain]);
+  useEffect(() => {
+    if (!connectedDomain) return;
+    const timer = setTimeout(() => loadLeads().catch(error => console.error(error)), 0);
+    return () => clearTimeout(timer);
+  }, [connectedDomain, loadLeads]);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortOrder, setSortOrder] = useState("new"); // "new" | "old"
   const [copiedId, setCopiedId] = useState(null);
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [openStageId, setOpenStageId] = useState(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
   // Form states for manual lead modal
@@ -87,7 +93,7 @@ export default function LeadsView({
   const handleResetData = () => loadLeads().catch(e => alert(e.message));
   const handleCreateLead = async (e) => {
     e.preventDefault();
-    if (!newLeadName.trim() || !newLeadPhone.trim()) return;
+    if (!newLeadName.trim() || (!newLeadPhone.trim() && !newLeadEmail.trim())) return;
     try {
       await mutateLead("POST", { name: newLeadName, phone: newLeadPhone, email: newLeadEmail, company: newLeadCompany, estimatedValue: newLeadValue, notes: newLeadNotes });
     } catch (error) { alert(error.message); return; }
@@ -104,17 +110,18 @@ export default function LeadsView({
 
   const handleExportCSV = () => {
     const headers = ["Name,Phone,Email,Company,Status,Value,Source,Date"];
-    const rows = leads.map(
-      (l) => `"${l.name}","${l.phone}","${l.email}","${l.company}","${l.status}","${l.estimatedValue}","${l.sourcePage}","${l.capturedAt}"`
-    );
-    const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const escape = value => {
+      const text = String(value ?? "");
+      const safe = /^[=+@\-\t\r]/.test(text) ? "'" + text : text;
+      return `"${safe.replaceAll('"', '""')}"`;
+    };
+    const rows = leads.map(l => [l.name, l.phone, l.email, l.company, l.status, l.estimatedValue, l.sourcePage, l.capturedAt].map(escape).join(","));
+    const url = URL.createObjectURL(new Blob([[headers.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `anaya_leads_${connectedDomain}.csv`);
-    document.body.appendChild(link);
+    link.href = url;
+    link.download = `anaya_leads_${connectedDomain}.csv`;
     link.click();
-    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -280,18 +287,40 @@ export default function LeadsView({
                   </span>
                 </div>
 
-                {/* 5. Stage Dropdown (Col 1) */}
-                <div className="col-span-1">
-                  <select
-                    value={lead.status}
-                    onChange={(e) => handleStatusChange(lead.id, e.target.value)}
-                    className="h-8 px-2 rounded-md bg-white hover:bg-stone-50 border border-stone-200 text-[11px] font-medium text-stone-800 capitalize outline-hidden cursor-pointer transition-colors shadow-2xs"
+                {/* 5. Stage Custom Dropdown (Col 1) */}
+                <div className="col-span-1 relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      setOpenStageId(openStageId === lead.id ? null : lead.id);
+                    }}
+                    className="h-8 px-1.5 rounded-md bg-transparent hover:bg-stone-100/70 text-[11px] font-medium text-stone-800 capitalize flex items-center gap-1 cursor-pointer transition-colors"
                   >
-                    <option value="new">New</option>
-                    <option value="contacted">Contacted</option>
-                    <option value="qualified">Qualified</option>
-                    <option value="closed">Closed</option>
-                  </select>
+                    <span>{lead.status}</span>
+                    <ChevronDown className="w-3 h-3 text-stone-400" />
+                  </button>
+
+                  {openStageId === lead.id && (
+                    <div className="absolute left-0 top-9 z-30 w-32 rounded-lg bg-white border border-stone-200 shadow-lg py-1 text-xs">
+                      {["new", "contacted", "qualified", "closed"].map((stage) => (
+                        <button
+                          key={stage}
+                          type="button"
+                          onClick={() => {
+                            setOpenStageId(null);
+                            handleStatusChange(lead.id, stage);
+                          }}
+                          className={`w-full px-3 py-1.5 text-left capitalize flex items-center justify-between hover:bg-stone-50 transition-colors cursor-pointer ${
+                            lead.status === stage ? "font-semibold text-[#0ca656]" : "text-stone-700"
+                          }`}
+                        >
+                          <span>{stage}</span>
+                          {lead.status === stage && <Check className="w-3 h-3" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* 6. Action Icons (Col 1) */}
@@ -300,31 +329,66 @@ export default function LeadsView({
                   <a
                     href={`tel:${lead.phone}`}
                     title="Call customer"
-                    className="w-8 h-8 rounded-md bg-white hover:bg-[#0ca656] text-stone-600 hover:text-white border border-stone-200/80 flex items-center justify-center transition-colors shadow-2xs"
+                    className="w-8 h-8 rounded-md bg-transparent hover:bg-stone-100/70 text-stone-600 hover:text-[#0ca656] flex items-center justify-center transition-colors"
                   >
                     <Phone className="w-3.5 h-3.5" />
                   </a>
 
-                  {/* WhatsApp Button */}
-                  <a
-                    href={`https://wa.me/${lead.phone.replace(/[^0-9]/g, "")}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Open WhatsApp chat"
-                    className="w-8 h-8 rounded-md bg-white hover:bg-[#0ca656] text-stone-600 hover:text-white border border-stone-200/80 flex items-center justify-center transition-colors shadow-2xs"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                  </a>
+                  {/* 3-dot Actions Menu */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenStageId(null);
+                        setOpenMenuId(openMenuId === lead.id ? null : lead.id);
+                      }}
+                      title="Actions"
+                      className="w-8 h-8 rounded-md bg-transparent hover:bg-stone-100/70 text-stone-600 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
 
-                  {/* Delete Button */}
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteLead(lead.id)}
-                    title="Delete lead"
-                    className="w-8 h-8 rounded-md hover:bg-stone-200/60 text-stone-400 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    {openMenuId === lead.id && (
+                      <div className="absolute right-0 top-9 z-30 w-44 rounded-lg bg-white border border-stone-200 shadow-lg py-1 text-xs">
+                        <a
+                          href={`https://wa.me/${lead.phone.replace(/[^0-9]/g, "")}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => setOpenMenuId(null)}
+                          className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 transition-colors"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-[#0ca656]" />
+                          <span>Open WhatsApp</span>
+                        </a>
+
+                        {onViewTranscript && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              onViewTranscript(lead);
+                            }}
+                            className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 transition-colors cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 text-stone-500" />
+                            <span>View Transcript</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            handleDeleteLead(lead.id);
+                          }}
+                          className="w-full px-3 py-2 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Lead</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
               </div>

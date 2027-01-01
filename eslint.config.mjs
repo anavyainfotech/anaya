@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    "crawler_env/**",
     "next-env.d.ts",
   ]),
 ]);

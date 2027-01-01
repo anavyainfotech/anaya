@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { 
   Bot, 
   Palette, 
@@ -56,7 +56,7 @@ export default function WidgetAndAgentView({
   setAgentName,
   brandColor = "#0ca656",
   setBrandColor,
-  connectedDomain = "anavyainfotech.com"
+  connectedDomain, domainId
 }) {
   // Config states
   const [localName, setLocalName] = useState(agentName || "Anaya");
@@ -66,6 +66,10 @@ export default function WidgetAndAgentView({
   );
   const [pillButtonText, setPillButtonText] = useState("Chat with us !");
   const [selectedPersona, setSelectedPersona] = useState("sales_closer");
+  const [suggestedQuestionsText, setSuggestedQuestionsText] = useState(
+    "What are your pricing plans?\nHow does it work?\nBook a quick demo"
+  );
+  const [systemPrompt, setSystemPrompt] = useState("");
   const [isVoiceEnabled, setIsVoiceEnabled] = useState(true);
   const [widgetPosition, setWidgetPosition] = useState("right"); // "right" | "left"
   
@@ -89,30 +93,77 @@ export default function WidgetAndAgentView({
   ]);
   const [previewInput, setPreviewInput] = useState("");
   const [isThinking, setIsThinking] = useState(false);
+  const messagesEndRef = useRef(null);
 
-  const handleSendMessage = (e) => {
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [previewMessages, isThinking]);
+
+  useEffect(() => {
+    if (!connectedDomain) return;
+    const controller = new AbortController();
+    fetch(`/api/widget-config?domain=${encodeURIComponent(connectedDomain)}&domain_id=${encodeURIComponent(domainId || "")}`, { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("Could not load widget settings");
+      const { config } = await response.json();
+      if (!config || controller.signal.aborted) return;
+      setLocalName(config.name || "Anaya");
+      setLocalColor(config.color || "#0ca656");
+      if (config.welcomeGreeting) { setWelcomeGreeting(config.welcomeGreeting); setPreviewMessages([{ role: "assistant", content: config.welcomeGreeting }]); }
+      if (config.pillButtonText) setPillButtonText(config.pillButtonText);
+      if (config.selectedPersona) setSelectedPersona(config.selectedPersona);
+      if (Array.isArray(config.suggestedQuestions)) setSuggestedQuestionsText(config.suggestedQuestions.join("\n"));
+      setSystemPrompt(config.systemPrompt || "");
+      setIsVoiceEnabled(config.isVoiceEnabled !== false);
+      setWidgetPosition(config.widgetPosition || "right");
+      setAllowedDomainsInput((config.allowedDomains || [connectedDomain]).join(", "));
+    }).catch(error => { if (error.name !== "AbortError") console.warn(error.message); });
+    return () => controller.abort();
+  }, [connectedDomain, domainId]);
+
+  const handleSendMessage = async (e) => {
     e.preventDefault();
     if (!previewInput.trim() || isThinking) return;
 
     const userText = previewInput.trim();
-    setPreviewMessages(prev => [
-      ...prev,
-      { role: "user", content: userText }
-    ]);
+    const nextMessages = [...previewMessages, { role: "user", content: userText }];
+    setPreviewMessages(nextMessages);
     setPreviewInput("");
     setIsThinking(true);
 
-    // Realistic response with the exact 3-dot pulse timing
-    setTimeout(() => {
-      setIsThinking(false);
-      setPreviewMessages(prev => [
+    const apiMessages = nextMessages.filter((m, idx) => !(idx === 0 && m.role === "assistant"));
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          domain: connectedDomain,
+          message: userText,
+          messages: apiMessages,
+          preview: true,
+          domain_id: domainId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not get AI response");
+      setPreviewMessages((prev) => [
         ...prev,
         {
           role: "assistant",
-          content: `I'm ${localName}, autonomous AI assistant for ${connectedDomain}! I can assist you with product specs, discounts, and order recommendations.`
-        }
+          content: data.reply || data.response || "Sorry, I could not generate a response.",
+        },
       ]);
-    }, 900);
+    } catch (error) {
+      setPreviewMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: error.message || "Could not connect to AI right now.",
+        },
+      ]);
+    } finally {
+      setIsThinking(false);
+    }
   };
 
   const handleSaveSettings = async () => {
@@ -123,12 +174,21 @@ export default function WidgetAndAgentView({
       .map((d) => d.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, ""))
       .filter(Boolean);
 
+    const suggestedQuestions = suggestedQuestionsText
+      .split("\n")
+      .map((q) => q.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+
     const configPayload = {
       name: localName,
       color: localColor,
       welcomeGreeting,
       pillButtonText,
       selectedPersona,
+      goal: ({ sales_closer: "sales", support_specialist: "support", lead_qualifier: "leads" })[selectedPersona] || "sales",
+      suggestedQuestions,
+      systemPrompt: systemPrompt.trim(),
       isVoiceEnabled,
       widgetPosition,
       allowedDomains
@@ -159,6 +219,7 @@ export default function WidgetAndAgentView({
 <script
   src="${currentHost}/widget.js"
   data-domain="${connectedDomain}"
+  data-agent-id="${domainId || ""}"
   defer
 ></script>`;
 
@@ -393,6 +454,32 @@ export default function WidgetAndAgentView({
                       ]);
                     }}
                     placeholder="Enter welcome message shown when widget opens..."
+                    className="w-full px-3 py-2 text-xs rounded-md bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#0ca656] outline-hidden transition-all text-stone-900 resize-none font-normal"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-medium text-stone-700 block mb-1.5">
+                    Suggested Questions (one per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={suggestedQuestionsText}
+                    onChange={(e) => setSuggestedQuestionsText(e.target.value)}
+                    placeholder="What are your pricing plans?&#10;How does it work?"
+                    className="w-full px-3 py-2 text-xs rounded-md bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#0ca656] outline-hidden transition-all text-stone-900 resize-none font-normal"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-medium text-stone-700 block mb-1.5">
+                    Custom System Prompt / Guardrails
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={systemPrompt}
+                    onChange={(e) => setSystemPrompt(e.target.value)}
+                    placeholder="e.g. Always reply concisely in Hinglish. Never share competitor pricing."
                     className="w-full px-3 py-2 text-xs rounded-md bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#0ca656] outline-hidden transition-all text-stone-900 resize-none font-normal"
                   />
                 </div>
@@ -645,7 +732,7 @@ export default function WidgetAndAgentView({
                   </h3>
                   <div className="text-[11px] font-medium flex items-center gap-1.5 font-poppins" style={{ color: localColor }}>
                     <span className="w-1.5 h-1.5 rounded-full animate-pulse inline-block" style={{ backgroundColor: localColor }} />
-                    Online &bull; Instant Store Help
+                    Online
                   </div>
                 </div>
               </div>
@@ -656,7 +743,7 @@ export default function WidgetAndAgentView({
             </div>
 
             {/* Messages Feed with Exact 3-Dot Keyframe Pulse */}
-            <div className="flex-1 p-5 overflow-y-auto space-y-3.5 text-xs font-poppins">
+            <div className="flex-1 p-5 overflow-y-auto space-y-3.5 text-xs font-poppins [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
               {previewMessages.map((msg, idx) => {
                 const isUser = msg.role === "user";
                 return (
@@ -693,6 +780,32 @@ export default function WidgetAndAgentView({
                 );
               })}
 
+              {/* Suggested Questions Quick-Reply Chips */}
+              {previewMessages.length <= 1 &&
+                suggestedQuestionsText
+                  .split("\n")
+                  .map((q) => q.trim())
+                  .filter(Boolean)
+                  .slice(0, 4).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pl-8 pt-1">
+                    {suggestedQuestionsText
+                      .split("\n")
+                      .map((q) => q.trim())
+                      .filter(Boolean)
+                      .slice(0, 4)
+                      .map((q, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setPreviewInput(q)}
+                          className="px-2.5 py-1 rounded-full border border-stone-200 bg-white hover:bg-stone-50 text-[11px] text-stone-700 transition-colors cursor-pointer"
+                        >
+                          {q}
+                        </button>
+                      ))}
+                  </div>
+                )}
+
               {/* Exact 3-Dot Thinking Animation */}
               {isThinking && (
                 <div className="flex items-end gap-2 justify-start">
@@ -716,6 +829,7 @@ export default function WidgetAndAgentView({
                   </div>
                 </div>
               )}
+              <div ref={messagesEndRef} />
             </div>
 
             {/* EXACT CHATBOT INPUT FIELD (Matches widget capsule input, mic & send button) */}

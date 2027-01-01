@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { getServerUser } from "@/lib/amplify/server";
 import { resolveWidget } from "@/lib/widget-access";
 import { generateEmbedding, generateChatResponse } from "@/lib/gemini";
 
@@ -55,7 +56,8 @@ function detectIntentAndSentiment(text = "") {
 
 export async function POST(request) {
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return NextResponse.json({ error: "Invalid request" }, { status: 400, headers: corsHeaders });
     let { domain_id, domain, messages, message, session_id, customer_name, page_visited } = body;
 
     // Support both single "message" string and "messages" array
@@ -64,15 +66,18 @@ export async function POST(request) {
     }
 
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
-      return NextResponse.json({ error: "Messages array or message is required" }, { status: 400 });
+      return NextResponse.json({ error: "Messages array or message is required" }, { status: 400, headers: corsHeaders });
     }
 
-    if (messages.length > 80 || messages.some(m => !m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string" || m.content.length > 4000) || messages.at(-1).role !== "user" || messages.reduce((n,m) => n + m.content.length, 0) > 32000 || (session_id && (typeof session_id !== "string" || session_id.length > 160))) {
+    if (messages.length > 80 || messages.some(m => !m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string" || !m.content.trim() || m.content.length > 4000) || messages.at(-1).role !== "user" || messages.reduce((n,m) => n + m.content.length, 0) > 32000 || (session_id && (typeof session_id !== "string" || session_id.length > 160))) {
       return NextResponse.json({ error: "Invalid chat messages" }, { status: 400, headers: corsHeaders });
     }
+    if ([customer_name, page_visited].some(value => value != null && (typeof value !== "string" || value.length > 2000))) return NextResponse.json({ error: "Invalid visitor details" }, { status: 400, headers: corsHeaders });
     const latestUserMessage = messages.at(-1).content;
     const record = await resolveWidget(request, domain, domain_id);
     if (!record) return NextResponse.json({ error: "Widget unavailable" }, { status: 403, headers: corsHeaders });
+    const preview = body.preview === true;
+    if (preview && (await getServerUser())?.id !== record.user_id) return NextResponse.json({ error: "Unauthorized" }, { status: 403, headers: corsHeaders });
     domain_id = record.id;
     const cleanDomain = record.domain_name;
     const agentConfig = record.agent_config;
@@ -86,7 +91,7 @@ export async function POST(request) {
 
     const newSessionId = () => `sess_${crypto.randomUUID()}_${Date.now()}`;
     let activeSessionId = session_id || newSessionId();
-    if (session_id) {
+    if (session_id && !preview) {
       const { rows } = await query(
         "SELECT updated_at > NOW() - INTERVAL '7 days' AS retained FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
         [session_id, domain_id || null]
@@ -95,6 +100,15 @@ export async function POST(request) {
       if (!rows[0]?.retained) {
         if (rows[0] || messages.length > 2) activeSessionId = newSessionId();
         messages = [messages[messages.length - 1]];
+      }
+    }
+
+    if (!preview && session_id) {
+      const { rows } = await query("SELECT id FROM conversations WHERE domain_id = $1 AND session_id = $2 AND handling_mode = 'human' AND updated_at > NOW() - INTERVAL '7 days' LIMIT 1", [domain_id, activeSessionId]);
+      if (rows[0]) {
+        const entry = { id: crypto.randomUUID(), sender: "customer", time: new Date().toISOString(), text: latestUserMessage };
+        await query("UPDATE conversations SET messages = COALESCE(messages, '[]'::jsonb) || $1::jsonb, last_message = $2, unread = true, updated_at = NOW() WHERE id = $3", [JSON.stringify([entry]), latestUserMessage, rows[0].id]);
+        return NextResponse.json({ session_id: activeSessionId, handlingMode: "human" }, { headers: corsHeaders });
       }
     }
 
@@ -127,18 +141,22 @@ export async function POST(request) {
         }
       }
 
-      // Fallback: If vector search returns 0 docs, get pages of this domain
-      if (contextDocs.length === 0) {
-        const { rows: fallbackPages } = await query(
-          "SELECT title, url, markdown_content FROM crawled_pages WHERE domain_id = $1 LIMIT 2",
-          [domain_id]
-        );
-        if (fallbackPages?.length) contextDocs = fallbackPages;
-      }
+      // Keyword retrieval also covers pages added while the embedding service is unavailable.
+      const { rows: keywordPages } = await query(
+        `SELECT title, url, markdown_content FROM crawled_pages
+         WHERE domain_id = $1
+         ORDER BY (SELECT count(*) FROM regexp_split_to_table(lower($2), '[^[:alnum:]]+') AS term
+           WHERE length(term) >= 3 AND position(term IN lower(COALESCE(title, '') || ' ' || COALESCE(markdown_content, ''))) > 0) DESC,
+           created_at DESC LIMIT 3`,
+        [domain_id, latestUserMessage]
+      );
+      const seen = new Set(contextDocs.map(doc => doc.url));
+      contextDocs = [...contextDocs, ...keywordPages.filter(doc => !seen.has(doc.url))].slice(0, 6);
     }
 
     // 3. Universal Persona Engine (Goal-Aware)
-    const activeGoal = agentConfig?.goal || agentConfig?.selectedPersona || "sales";
+    const configuredGoal = agentConfig?.goal || agentConfig?.selectedPersona;
+    const activeGoal = ({ sales_closer: "sales", support_specialist: "support", lead_qualifier: "leads" })[configuredGoal] || (typeof configuredGoal === "string" ? configuredGoal : "sales");
     const agentName = agentConfig?.name || "Anaya";
 
     const goalInstructions = {
@@ -148,7 +166,7 @@ export async function POST(request) {
       demo: "Focus on qualifying prospective buyers and guiding them to share their name, email/phone, and preferred time to schedule a demo or consultation.",
     };
 
-    const goalDirective = goalInstructions[activeGoal] || goalInstructions.sales;
+    const goalDirective = Object.hasOwn(goalInstructions, activeGoal) ? goalInstructions[activeGoal] : goalInstructions.sales;
     const isOngoingConversation = messages.length > 2;
     const systemPrompt = `You are ${agentName}, an intelligent, highly versatile autonomous AI assistant embedded directly on ${cleanDomain}.
 
@@ -163,7 +181,8 @@ export async function POST(request) {
 
 ### GOAL (${activeGoal.toUpperCase()}):
 ${goalDirective}
-Guide the visitor, answer inquiries accurately, and if they show high interest in purchasing, booking a service, or demo, help capture their contact info (Phone/Email) so the team can reach out.`;
+Guide the visitor, answer inquiries accurately, and if they show high interest in purchasing, booking a service, or demo, help capture their contact info (Phone/Email) so the team can reach out.
+${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice(0, 6000) : ""}`;
 
     // 4. Generate response using Auto-Fallback Chain
     const result = await generateChatResponse({
@@ -173,6 +192,7 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
     });
 
     const aiReply = result.text;
+    if (preview) return NextResponse.json({ reply: aiReply, model: result.modelUsed, ...detectIntentAndSentiment(latestUserMessage) }, { headers: corsHeaders });
 
     // 5. LIVE MULTI-WEBSITE PERSISTENCE: Save Conversation & Extract Leads into Postgres
     let _dbDebug = { step: "init", hasDatabaseUrl: !!(process.env.AMPLIFY_BACKEND_BRANCH_ARN || process.env.AMPLIFY_BACKEND_URL || process.env.DATABASE_URL) };
@@ -204,7 +224,7 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
 
       // Upsert into `conversations` table
       const { rows: convRows } = await query(
-        "SELECT id, customer_phone, customer_email, messages, updated_at > NOW() - INTERVAL '7 days' AS retained FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
+        "SELECT id, customer_name, customer_phone, customer_email, messages, updated_at > NOW() - INTERVAL '7 days' AS retained FROM conversations WHERE session_id = $1 AND domain_id IS NOT DISTINCT FROM $2::uuid LIMIT 1",
         [activeSessionId, domain_id || null]
       );
       const existingConv = convRows[0]?.retained ? convRows[0] : null;
@@ -217,7 +237,7 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
       _dbDebug.existingConvId = existingConv?.id || null;
 
       let convRecord = null;
-      const resolvedName = customer_name || (phone ? `Visitor (${phone.slice(-4)})` : "Store Visitor");
+      const resolvedName = customer_name || (existingConv?.customer_name !== "Store Visitor" ? existingConv?.customer_name : null) || (phone ? `Visitor (${phone.slice(-4)})` : "Store Visitor");
 
       if (existingConv) {
         _dbDebug.step = "updating";
@@ -282,7 +302,8 @@ Guide the visitor, answer inquiries accurately, and if they show high interest i
         await query(
           `INSERT INTO leads
              (domain_id, domain_name, conversation_id, name, phone, email, notes, status, source_page)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'new', $8)`,
+           SELECT $1, $2, $3, $4, $5, $6, $7, 'new', $8
+           WHERE NOT EXISTS (SELECT 1 FROM leads WHERE domain_id = $1 AND conversation_id = $3 AND (($5::text IS NOT NULL AND phone = $5) OR ($6::text IS NOT NULL AND lower(email) = lower($6))))`,
           [
             domain_id || null,
             cleanDomain,

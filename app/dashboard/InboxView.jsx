@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Search, 
@@ -30,72 +30,6 @@ import {
   MoreHorizontal,
   ArrowLeft
 } from "lucide-react";
-
-// Base conversations (Demo conversations for frontend preview)
-const getBaseConversations = (domainName = "anavyainfotech.com", agent = "Anaya") => [
-  {
-    id: "demo-1",
-    unread: true,
-    isHumanTakeover: false,
-    status: "Hot Lead",
-    timestamp: "2m ago",
-    customer: {
-      name: "Rahul Sharma",
-      email: "rahul@designco.in",
-      phone: "+91 98765 43210",
-      location: "Mumbai, India",
-      currentPage: `https://${domainName}/pricing`,
-    },
-    messages: [
-      {
-        id: "m1",
-        sender: "customer",
-        text: "Hi, do you offer custom pricing for 5+ websites?",
-        time: "11:14 PM",
-      },
-      {
-        id: "m2",
-        sender: "ai",
-        text: `Hi Rahul! Yes, ${agent} supports multi-domain plans with volume discounts. Would you like me to share the enterprise quote or connect you with our team?`,
-        time: "11:14 PM",
-      },
-      {
-        id: "m3",
-        sender: "customer",
-        text: "Please share the quote on my email rahul@designco.in",
-        time: "11:15 PM",
-      },
-    ],
-  },
-  {
-    id: "demo-2",
-    unread: false,
-    isHumanTakeover: false,
-    status: "Resolved",
-    timestamp: "18m ago",
-    customer: {
-      name: "Priya Verma",
-      email: "priya.v@shopkart.in",
-      phone: "+91 91234 56789",
-      location: "Bengaluru, India",
-      currentPage: `https://${domainName}/docs`,
-    },
-    messages: [
-      {
-        id: "m4",
-        sender: "customer",
-        text: "How do I install the widget on Shopify?",
-        time: "10:58 PM",
-      },
-      {
-        id: "m5",
-        sender: "ai",
-        text: "Go to Online Store > Themes > Edit code > theme.liquid and paste your script tag right above </body>. Takes under 60 seconds!",
-        time: "10:58 PM",
-      },
-    ],
-  },
-];
 
 export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656", connectedDomain = "anavyainfotech.com", domainId = null }) {
   const [conversations, setConversations] = useState([]);
@@ -170,17 +104,8 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
     }
   };
 
-  // Conversations state (ready for Postgres API integration)
-  useEffect(() => {
-    try {
-      // Remove legacy persistent browser copies of conversation transcripts.
-      Object.keys(localStorage).filter(key => key.startsWith("anaya_inbox_")).forEach(key => localStorage.removeItem(key));
-    } catch (_) {}
-    handleResetData();
-  }, [connectedDomain]);
-
   // Conversation transcripts stay in memory while the Inbox is open.
-  const updateConversations = (newConvs) => setConversations(newConvs);
+
 
   // Active selected conversation
   const activeConv = conversations.find((c) => c.id === selectedId) || conversations[0];
@@ -201,72 +126,35 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
       return true;
     })
     .sort((a, b) => {
-      if (sortOrder === "new") return 0; // Default newest on top
-      return -1; // Reverse for oldest
+      return sortOrder === "new" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
     });
 
-  // Toggle Human Takeover vs AI Autonomous Mode
-  const toggleTakeover = (convId) => {
-    const updated = conversations.map((c) => {
-      if (c.id === convId) {
-        const nextMode = c.handlingMode === "ai" ? "human" : "ai";
-        return { ...c, handlingMode: nextMode };
-      }
-      return c;
-    });
-    updateConversations(updated);
+  const updateConversation = async (id, changes) => {
+    const response = await fetch("/api/conversations", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...changes }) });
+    if (!response.ok) throw new Error("Could not update conversation");
+    await handleResetData();
   };
-
-  // Toggle Resolve / Active Status
-  const toggleStatus = (convId) => {
-    const updated = conversations.map((c) => {
-      if (c.id === convId) {
-        const nextStatus = c.status === "active" ? "resolved" : "active";
-        return { ...c, status: nextStatus };
-      }
-      return c;
-    });
-    updateConversations(updated);
+  const toggleTakeover = (id) => {
+    const conv = conversations.find(c => c.id === id);
+    if (conv) updateConversation(id, { handlingMode: conv.handlingMode === "ai" ? "human" : "ai" }).catch(error => alert(error.message));
   };
-
-  // Real AI or Live Agent Message Handshake
+  const toggleStatus = (id) => {
+    const conv = conversations.find(c => c.id === id);
+    if (conv) updateConversation(id, { status: conv.status === "active" ? "resolved" : "active" }).catch(error => alert(error.message));
+  };
   const handleSendMessage = async (e) => {
     e?.preventDefault();
     if (!replyText.trim() || !activeConv || isSendingReply) return;
-
-    const textToSend = replyText.trim();
-    setReplyText("");
-
-    const newHumanMsg = {
-      id: `m-${Date.now()}`,
-      sender: "human",
-      time: "Just now",
-      text: textToSend
-    };
-
-    const nextMessages = [...activeConv.messages, newHumanMsg];
-
-    // Optimistically update conversation
-    const updatedConvs = conversations.map((c) => {
-      if (c.id === activeConv.id) {
-        return {
-          ...c,
-          handlingMode: "human",
-          timestamp: "Just now",
-          unread: false,
-          messages: nextMessages
-        };
-      }
-      return c;
-    });
-    updateConversations(updatedConvs);
+    setIsSendingReply(true);
+    try {
+      await updateConversation(activeConv.id, { text: replyText.trim(), unread: false });
+      setReplyText("");
+    } catch (error) { alert(error.message); }
+    finally { setIsSendingReply(false); }
   };
-
-  // Select conversation & mark as read
   const handleSelectConv = (id) => {
     setSelectedId(id);
-    const updated = conversations.map((c) => (c.id === id ? { ...c, unread: false } : c));
-    updateConversations(updated);
+    if (conversations.find(c => c.id === id)?.unread) updateConversation(id, { unread: false }).catch(error => alert(error.message));
   };
 
   const handleCopyPhone = (text) => {
@@ -276,7 +164,7 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
   };
 
   // Reset / Refresh Data to sync latest conversations from Supabase
-  const handleResetData = async () => {
+  const handleResetData = useCallback(async () => {
     try {
       setIsLoading(true);
       const { getBackend } = await import("@/lib/amplify/config");
@@ -287,14 +175,14 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
         .select("*")
         .order("updated_at", { ascending: false });
 
-      if (connectedDomain) {
-        const clean = connectedDomain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-        query = query.eq("domain_name", clean);
+      if (!domainId) { setConversations([]); return; }
+      if (domainId) {
+        query = query.eq("domain_id", domainId);
       }
 
       const { data: convs, error } = await query;
       if (!error && Array.isArray(convs)) {
-        const formatted = convs.map(c => ({
+        const formatted = convs.filter(c => Date.now() - new Date(c.updated_at).getTime() < 7 * 86400000).map(c => ({
           id: c.id,
           customer: {
             name: c.customer_name || "Store Visitor",
@@ -306,6 +194,7 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
           handlingMode: c.handling_mode || "ai",
           channel: c.domain_name || "Website Widget",
           pageVisited: c.page_visited || `https://${connectedDomain || "store"}`,
+          updatedAt: c.updated_at,
           timestamp: new Date(c.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           unread: c.unread ?? true,
           messages: Array.isArray(c.messages) ? c.messages : []
@@ -323,7 +212,17 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [connectedDomain, domainId]);
+
+  // Conversations state (ready for Postgres API integration)
+  useEffect(() => {
+    try {
+      // Remove legacy persistent browser copies of conversation transcripts.
+      Object.keys(localStorage).filter(key => key.startsWith("anaya_inbox_")).forEach(key => localStorage.removeItem(key));
+    } catch (_) {}
+    const timer = setTimeout(handleResetData, 0);
+    return () => clearTimeout(timer);
+  }, [handleResetData]);
 
   return (
     <div className="flex-1 flex overflow-hidden border-t border-stone-200/80 bg-white font-poppins">

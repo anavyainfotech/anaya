@@ -62,15 +62,21 @@ export default function ThoughtLine({
   const dsRef = useRef(0);
   const prevWorking = useRef(isWorking);
   const latest = useRef({});
-  latest.current = { onSettle };
+  useEffect(() => { latest.current = { onSettle }; }, [onSettle]);
   const [announce, setAnnounce] = useState(label);
 
   useEffect(() => {
-    if (working) setAutoSettled(false);
+    if (!working) {
+      const timer = setTimeout(() => setAutoSettled(false), 0);
+      return () => clearTimeout(timer);
+    }
   }, [working]);
   useEffect(() => {
-    if (isWorking) setOpen(true);
-    else if (collapseOnSettle) setOpen(false);
+    const timer = setTimeout(() => {
+      if (isWorking) setOpen(true);
+      else if (collapseOnSettle) setOpen(false);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [isWorking, collapseOnSettle]);
 
   useEffect(() => {
@@ -154,12 +160,14 @@ export default function ThoughtLine({
   }, [isWorking, label, doneText, fontSize, showTimer]);
 
   useEffect(() => {
-    if (isWorking) {
-      setAnnounce(label);
-      return;
-    }
-    setAnnounce(showTimer ? `${doneText} ${spoken(dsRef.current)}` : doneText);
-    latest.current.onSettle?.(dsRef.current / 10);
+    const timer = setTimeout(() => {
+      if (isWorking) setAnnounce(label);
+      else {
+        setAnnounce(showTimer ? `${doneText} ${spoken(dsRef.current)}` : doneText);
+        latest.current.onSettle?.(dsRef.current / 10);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isWorking]);
 

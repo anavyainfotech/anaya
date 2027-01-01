@@ -18,7 +18,7 @@ export async function POST(request) {
       const crawlData = await crawlWebsite(domain, 5);
       emit({ type: "step", text: `Extracted ${crawlData.pages.length} ${crawlData.pages.length === 1 ? "page" : "pages"} from ${crawlData.domain}` });
 
-      emit({ type: "step", text: "Generating AI embeddings…" });
+      emit({ type: "step", text: "Preparing searchable knowledge..." });
       const embeddedPages = await embedCrawlPages(crawlData);
 
       emit({ type: "step", text: "Saving to knowledge base…" });
@@ -36,7 +36,7 @@ export async function POST(request) {
       } finally {
         db.release();
       }
-      return { success: true, domain: crawlData.domain, domain_id: domainRecord.id, total_crawled: savedPages.length, pages: savedPages, duration_ms: crawlData.duration_ms };
+      return { success: true, domain: crawlData.domain, domain_id: domainRecord.id, total_crawled: savedPages.length, pages: savedPages, vector_count: savedPages.filter(page => page.indexed).length, keyword_count: savedPages.filter(page => !page.indexed).length, duration_ms: crawlData.duration_ms };
     };
 
     if (stream) {

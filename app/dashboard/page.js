@@ -22,7 +22,8 @@ export default function DashboardPage() {
           router.push("/login");
           return;
         }
-        const { data: domains } = await getBackend().from("domains").select("*").eq("user_id", currentUser.id).order("created_at", { ascending: false }).limit(1);
+        const { data: domains, error } = await getBackend().from("domains").select("*").eq("user_id", currentUser.id).order("created_at", { ascending: false }).limit(1);
+        if (error) throw new Error("Could not load websites");
         setInitialDomain(domains?.[0] || null);
         setUser({
           id: currentUser.id,

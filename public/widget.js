@@ -7,10 +7,11 @@
 
   // Read config from script tag
   const scriptTag = document.currentScript || document.querySelector("script[data-agent-id]") || document.querySelector("script[src*='widget.js']");
-  const agentId = scriptTag?.getAttribute("data-agent-id") || "anaya_agent";
+  const agentId = scriptTag?.getAttribute("data-agent-id") || "";
+  const configuredId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(agentId) ? agentId : null;
   const rawColor = scriptTag?.getAttribute("data-color");
   // Ensure original emerald green (#0ca656) by default
-  let brandColor = (rawColor && rawColor !== "null" && rawColor !== "undefined") ? rawColor : "#0ca656";
+  let brandColor = (/^#[0-9a-f]{6}$/i.test(rawColor || "")) ? rawColor : "#0ca656";
   let agentName = scriptTag?.getAttribute("data-name") || "Anaya";
 
   // Auto-detect backend host from the script tag's own src URL (e.g. https://anaya.amplify.app)
@@ -23,7 +24,10 @@
   }
   const apiBase = scriptTag?.getAttribute("data-api-base") || detectedApiBase || "https://anaya.amplify.app";
   const targetDomain = scriptTag?.getAttribute("data-domain") || (typeof window !== "undefined" ? window.location.hostname : "anavyainfotech.com");
-  let domainId = null;
+  let domainId = configuredId;
+  let welcomeGreeting = `Hi there! I am ${agentName}. How can I help you today?`;
+  let sending = false;
+  const shownHumanMessages = new Set();
 
   // SVG String of Anaya radiating spark icon
   function getAnayaIcon(color = "#ffffff", size = 26) {
@@ -196,9 +200,9 @@
         ${getAnayaIcon(brandColor, 28)}
       </div>
       <div>
-        <div style="font-size:14px;font-weight:600;color:#18181b;letter-spacing:-0.01em;">${agentName}</div>
+        <div style="font-size:14px;font-weight:600;color:#18181b;letter-spacing:-0.01em;"></div>
         <div style="font-size:11px;color:#0ca656;font-weight:500;display:flex;align-items:center;gap:4px;">
-          <span style="width:6px;height:6px;border-radius:50%;background:#0ca656;display:inline-block;"></span> Online &bull; Instant Store Help
+          <span style="width:6px;height:6px;border-radius:50%;background:${navigator.onLine ? "#0ca656" : "#a8a29e"};display:inline-block;"></span> ${navigator.onLine ? "Online" : "Offline"}
         </div>
       </div>
     </div>
@@ -209,6 +213,7 @@
       </svg>
     </button>
   `;
+  header.querySelector("div[style*='font-size:14px']").textContent = agentName;
   chatWindow.appendChild(header);
 
   // Chat Messages Feed
@@ -311,7 +316,7 @@
 
   function resetHistory() {
     conversationHistory.splice(0, conversationHistory.length, {
-      role: "assistant", content: `Hi there! I am ${agentName}. How can I help you today?`
+      role: "assistant", content: welcomeGreeting
     });
     messagesList.replaceChildren();
     addMessage("assistant", conversationHistory[0].content);
@@ -319,7 +324,7 @@
 
   // Chat conversation state
   const conversationHistory = [
-    { role: "assistant", content: `Hi there! I am ${agentName}. How can I help you today?` }
+    { role: "assistant", content: welcomeGreeting }
   ];
 
   // Initial Welcome Message with Left Icon for Assistant
@@ -514,7 +519,8 @@
 
   // Handle User Message Submission
   async function handleUserSubmit(query) {
-    if (!query) return;
+    if (!query || sending || query.length > 4000) return;
+    sending = true;
     if (!visitorSessionId || Date.now() - lastActivity >= sessionRetentionMs) {
       if (visitorSessionId) resetHistory();
       const nonce = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).slice(2);
@@ -561,17 +567,19 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: conversationHistory,
+          messages: conversationHistory.slice(-9),
           message: query,
           session_id: visitorSessionId,
           domain: targetDomain,
-          domain_id: domainId || (agentId.startsWith("agent_") ? null : agentId),
+          domain_id: domainId,
           page_visited: window.location.href
         })
       });
       const data = await res.json();
       typingRow.remove();
-      if (data.reply) {
+      if (data.handlingMode === "human") {
+        rememberSession(data.session_id || visitorSessionId);
+      } else if (data.reply) {
         if (data.session_id && data.session_id !== visitorSessionId) {
           resetHistory();
           addMessage("user", query);
@@ -586,7 +594,9 @@
     } catch (err) {
       console.error("[Anaya Widget] Fetch failed:", err);
       if (typingRow) typingRow.remove();
-      addMessage("assistant", "Could not connect to AI server. Error: " + (err.message || "Network Error"));
+      addMessage("assistant", "Could not connect to AI server. Please try again shortly.");
+    } finally {
+      sending = false;
     }
   }
 
@@ -602,7 +612,7 @@
   // Dynamic Live Sync: Fetch Saved Settings from Server for this Domain
   async function syncSavedSettings() {
     try {
-      const res = await fetch(`${apiBase}/api/widget-config?domain=${encodeURIComponent(targetDomain)}`);
+      const res = await fetch(`${apiBase}/api/widget-config?domain=${encodeURIComponent(targetDomain)}&domain_id=${encodeURIComponent(configuredId || "")}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data.domain_id) domainId = data.domain_id;
@@ -624,6 +634,11 @@
             onlineDot.style.boxShadow = `0 0 8px ${c.color}`;
           }
         }
+        if (typeof c.welcomeGreeting === "string" && c.welcomeGreeting.trim()) {
+          welcomeGreeting = c.welcomeGreeting;
+          if (conversationHistory.length === 1) resetHistory();
+        }
+        if (c.isVoiceEnabled === false && micBtn) micBtn.style.display = "none";
         if (c.pillButtonText) {
           const pillTextEl = pillBadge.querySelector("span:nth-child(2)");
           if (pillTextEl) pillTextEl.textContent = c.pillButtonText;
@@ -640,6 +655,24 @@
       }
     } catch (_) {}
   }
+
+  async function pollHumanReplies() {
+    if (!isOpen || !visitorSessionId || sending || !domainId) return;
+    try {
+      const params = new URLSearchParams({ domain: targetDomain, domain_id: domainId, session_id: visitorSessionId });
+      const response = await fetch(`${apiBase}/api/conversations?${params}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      for (const message of data.messages || []) {
+        if (message.sender === "human" && !shownHumanMessages.has(message.id)) {
+          shownHumanMessages.add(message.id);
+          addMessage("assistant", message.text);
+          conversationHistory.push({ role: "assistant", content: message.text });
+        }
+      }
+    } catch (_) {}
+  }
+  setInterval(pollHumanReplies, 5000);
 
   // Trigger sync on load
   syncSavedSettings();

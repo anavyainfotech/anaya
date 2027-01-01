@@ -69,13 +69,14 @@ export default function DashboardClient({ user, existingDomain }) {
   const [showSnippet, setShowSnippet] = useState(false);
 
   // Extract onboarding saved agent personality (name & brand color)
-  const savedConfig = user?.user_metadata?.agent_config || {};
+  const savedConfig = existingDomain?.agent_config || user?.user_metadata?.agent_config || {};
   const [localAgentName, setLocalAgentName] = useState(savedConfig.name || "Anaya");
   const [localAgentColor, setLocalAgentColor] = useState(savedConfig.color || "#0ca656");
 
   // Read from localStorage as secondary sync fallback
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    const timer = setTimeout(() => {
+    if (!existingDomain && typeof window !== "undefined") {
       try {
         const stored = localStorage.getItem("anaya_agent_config");
         if (stored) {
@@ -85,7 +86,9 @@ export default function DashboardClient({ user, existingDomain }) {
         }
       } catch (_) {}
     }
-  }, []);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [existingDomain]);
 
   // Extract user avatar from Google OAuth or fallback to dynamic initials/UI avatar
   const userAvatarUrl = user?.user_metadata?.avatar_url || user?.user_metadata?.picture || null;
@@ -102,7 +105,7 @@ export default function DashboardClient({ user, existingDomain }) {
 
   // Widget Verification State - automatically installed if existing
   const [isVerifying, setIsVerifying] = useState(false);
-  const [isWidgetInstalled, setIsWidgetInstalled] = useState(true);
+  const [isWidgetInstalled, setIsWidgetInstalled] = useState(existingDomain?.status === "connected");
   const [verificationError, setVerificationError] = useState("");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -122,16 +125,43 @@ export default function DashboardClient({ user, existingDomain }) {
   // Real-time badge counts for Inbox & Leads (0 until real messages/leads occur)
   const [unreadInboxCount, setUnreadInboxCount] = useState(0);
   const [newLeadsCount, setNewLeadsCount] = useState(0);
-  const [totalConversationsCount, setTotalConversationsCount] = useState(0);
-  const [totalLeadsCount, setTotalLeadsCount] = useState(0);
+  const [dashboardConversations, setDashboardConversations] = useState([]);
+  const [dashboardLeads, setDashboardLeads] = useState([]);
+  const [statsError, setStatsError] = useState("");
+  const rangeDays = analyticsRange === "7d" ? 7 : 30;
+  const [statsTime, setStatsTime] = useState(() => Date.now());
+  const rangeStart = statsTime - rangeDays * 86400000;
+  const rangeConversations = dashboardConversations.filter(row => Date.parse(row.updated_at) >= rangeStart);
+  const rangeLeads = dashboardLeads.filter(row => Date.parse(row.captured_at) >= rangeStart);
+  const salesValue = rangeLeads.reduce((sum, lead) => sum + (Number(String(lead.estimated_value || "0").replace(/[^0-9.]/g, "")) || 0), 0);
+  const solvedRate = rangeConversations.length ? Math.round(100 * rangeConversations.filter(row => row.status === "resolved" && row.handling_mode === "ai").length / rangeConversations.length) : 0;
+  const recentChats = [...rangeConversations].sort((a,b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0,3).map(row => ({ visitor: row.customer_name || "Visitor", msg: row.last_message || "", status: row.customer_email || row.customer_phone ? "Lead" : row.status === "resolved" ? "Resolved" : "Active" }));
 
-  // Stats will be loaded from Postgres API routes
   useEffect(() => {
-    setTotalConversationsCount(0);
-    setUnreadInboxCount(0);
-    setTotalLeadsCount(0);
-    setNewLeadsCount(0);
-  }, [connectedDomain]);
+    let cancelled = false;
+    async function loadStats() {
+      if (!connectedDomainId) return;
+      try {
+        const backend = getBackend();
+        const [conversations, leads] = await Promise.all([
+          backend.from("conversations").select("id,unread,updated_at,created_at,status,handling_mode,customer_name,customer_phone,customer_email,last_message,intent_label").eq("domain_id", connectedDomainId),
+          backend.from("leads").select("id,status,captured_at,estimated_value").eq("domain_id", connectedDomainId),
+        ]);
+        if (cancelled) return;
+        if (conversations.error || leads.error) throw new Error("Could not load dashboard data");
+        const retained = (conversations.data || []).filter(row => Date.now() - new Date(row.updated_at).getTime() < 7 * 86400000);
+        setStatsTime(Date.now());
+        setDashboardConversations(retained);
+        setDashboardLeads(leads.data || []);
+        setStatsError("");
+        setUnreadInboxCount(retained.filter(row => row.unread).length);
+        setNewLeadsCount((leads.data || []).filter(row => row.status === "new").length);
+      } catch (error) { if (!cancelled) setStatsError(error.message); }
+    }
+    loadStats();
+    const timer = setInterval(loadStats, 30000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [connectedDomainId, activeItem]);
 
   // Clean up any lingering widget instances if previously loaded
   useEffect(() => {
@@ -166,16 +196,20 @@ export default function DashboardClient({ user, existingDomain }) {
     router.refresh();
   };
 
-  const handleVerifyInstallation = () => {
+  const handleVerifyInstallation = async () => {
     setIsVerifying(true);
     setVerificationError("");
-
-    // Simulate real script verification on client domain
-    setTimeout(() => {
-      setIsVerifying(false);
+    try {
+      const response = await fetch("/api/verify-widget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: connectedDomain }) });
+      const result = await response.json();
+      if (!response.ok || !result.connected) throw new Error(result.message || "Widget not detected");
       setIsWidgetInstalled(true);
-      setActiveItem("dashboard"); // Set dashboard active once completed
-    }, 2000);
+      setActiveItem("dashboard");
+    } catch (error) {
+      setVerificationError(error.message);
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   // Playground drawer chat state
@@ -252,7 +286,8 @@ export default function DashboardClient({ user, existingDomain }) {
           messages: updatedMessages,
           message: userMsg,
           domain: connectedDomain || "",
-          domain_id: connectedDomainId || null
+          domain_id: connectedDomainId || null,
+          preview: true
         })
       });
       const data = await res.json();
@@ -357,7 +392,7 @@ export default function DashboardClient({ user, existingDomain }) {
       setVisibleSteps(prev => [
         ...prev,
         "Structuring markdown & key value entities",
-        "Synthesizing catalog embeddings into vector index"
+        "Preparing searchable catalog knowledge"
       ]);
 
       setCrawlProgress(100);
@@ -604,7 +639,7 @@ export default function DashboardClient({ user, existingDomain }) {
               </div>
 
               {/* Profile Avatar (Extreme Right - 36px/h-9) */}
-              <div 
+              <div
                 title={`${userDisplayName} (${user?.email || "User profile"})`} 
                 className="w-9 h-9 rounded-full overflow-hidden bg-stone-900 text-white flex items-center justify-center transition-transform hover:scale-105 cursor-pointer border border-stone-200/90 shadow-2xs shrink-0 select-none"
               >
@@ -631,33 +666,49 @@ export default function DashboardClient({ user, existingDomain }) {
 
           {/* MAIN DYNAMIC CONTENT AREA */}
           {activeItem === "inbox" ? (
-            <InboxView 
+            <InboxView key={connectedDomainId || "none"}
               agentName={localAgentName || "Anaya"} 
               brandColor={localAgentColor || "#0ca656"} 
-              connectedDomain={connectedDomain || "anavyainfotech.com"}
+              connectedDomain={connectedDomain}
               domainId={connectedDomainId}
             />
           ) : activeItem === "leads" ? (
-            <LeadsView 
+            <LeadsView key={connectedDomainId || "none"}
               agentName={localAgentName || "Anaya"} 
               brandColor={localAgentColor || "#0ca656"} 
-              connectedDomain={connectedDomain || "anavyainfotech.com"}
+              connectedDomain={connectedDomain}
+              onViewTranscript={() => setActiveItem("inbox")}
             />
           ) : activeItem === "knowledge" ? (
-            <KnowledgeBaseView 
+            <KnowledgeBaseView key={connectedDomainId || "none"}
               agentName={localAgentName || "Anaya"} 
               brandColor={localAgentColor || "#0ca656"} 
-              connectedDomain={connectedDomain || "anavyainfotech.com"}
+              connectedDomain={connectedDomain}
               crawledPages={crawledPagesData}
             />
           ) : activeItem === "widget" ? (
-            <WidgetAndAgentView 
+            <WidgetAndAgentView key={connectedDomainId || "none"}
               agentName={localAgentName || "Anaya"} 
               setAgentName={setLocalAgentName}
               brandColor={localAgentColor || "#0ca656"} 
               setBrandColor={setLocalAgentColor}
-              connectedDomain={connectedDomain || "anavyainfotech.com"}
+              domainId={connectedDomainId}
+              connectedDomain={connectedDomain}
             />
+          ) : activeItem === "settings" ? (
+            <main className="flex-1 overflow-y-auto p-6 space-y-4">
+              <section className="border border-stone-200 rounded-xl p-5 space-y-3">
+                <h2 className="font-semibold">Account</h2>
+                <p className="text-sm text-stone-600">{userDisplayName} ? {user?.email}</p>
+                <button onClick={handleSignOut} className="text-sm text-red-600">Sign out</button>
+              </section>
+              <section className="border border-stone-200 rounded-xl p-5 space-y-3">
+                <h2 className="font-semibold">Website</h2>
+                <p className="text-sm text-stone-600">{connectedDomain || "No website connected"}</p>
+                <button onClick={() => setIsModalOpen(true)} className="text-sm text-[#0ca656]">Connect website</button>
+                {connectedDomain && <button onClick={() => setActiveItem("widget")} className="block text-sm text-[#0ca656]">Widget settings</button>}
+              </section>
+            </main>
           ) : activeItem === null ? (
             /* GO LIVE SETUP STEPS (centered 3-item list) */
             <main className="flex-1 bg-white px-6 sm:px-8 py-10 overflow-y-auto font-poppins flex flex-col items-center justify-center">
@@ -801,7 +852,7 @@ export default function DashboardClient({ user, existingDomain }) {
                           setVisibleSteps((prev) => [...prev, "Crawling pages & extracting content..."]);
                         }, 900);
                         const stepTimer2 = setTimeout(() => {
-                          setVisibleSteps((prev) => [...prev, "Generating Gemini vector embeddings..."]);
+                          setVisibleSteps((prev) => [...prev, "Preparing searchable knowledge..."]);
                         }, 2200);
                         try {
                           const res = await fetch("/api/crawl", {
@@ -942,6 +993,7 @@ export default function DashboardClient({ user, existingDomain }) {
                 </div>
               </div>
 
+              {statsError && <p className="text-xs text-red-600">{statsError}</p>}
               {/* 6 Clean Stat Cards in a Single Row */}
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
                 
@@ -954,7 +1006,7 @@ export default function DashboardClient({ user, existingDomain }) {
                     </div>
                   </div>
                   <div className="flex items-baseline gap-1.5 flex-wrap">
-                    <span className="text-2xl font-bold font-poppins text-stone-950">{totalConversationsCount}</span>
+                    <span className="text-2xl font-bold font-poppins text-stone-950">{rangeConversations.length}</span>
                     <span className="text-[10.5px] text-emerald-600 font-medium font-poppins">{unreadInboxCount > 0 ? `${unreadInboxCount} new` : "Live"}</span>
                   </div>
                   <p className="text-[10px] text-stone-400 font-poppins truncate">Visitors helped</p>
@@ -969,7 +1021,7 @@ export default function DashboardClient({ user, existingDomain }) {
                     </div>
                   </div>
                   <div className="flex items-baseline gap-1.5 flex-wrap">
-                    <span className="text-2xl font-bold font-poppins text-stone-950">{totalLeadsCount}</span>
+                    <span className="text-2xl font-bold font-poppins text-stone-950">{rangeLeads.length}</span>
                     <span className="text-[10.5px] text-stone-400 font-medium font-poppins">{newLeadsCount > 0 ? `${newLeadsCount} new` : "0%"}</span>
                   </div>
                   <p className="text-[10px] text-stone-400 font-poppins truncate">Emails &amp; phones</p>
@@ -984,8 +1036,8 @@ export default function DashboardClient({ user, existingDomain }) {
                     </div>
                   </div>
                   <div className="flex items-baseline gap-1.5 flex-wrap">
-                    <span className="text-2xl font-bold font-poppins text-stone-950">100%</span>
-                    <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Ready</span>
+                    <span className="text-2xl font-bold font-poppins text-stone-950">{solvedRate}%</span>
+                    <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Resolved</span>
                   </div>
                   <p className="text-[10px] text-stone-400 font-poppins truncate">Without human help</p>
                 </div>
@@ -999,7 +1051,7 @@ export default function DashboardClient({ user, existingDomain }) {
                     </div>
                   </div>
                   <div className="flex items-baseline gap-1.5 flex-wrap">
-                    <span className="text-xl font-bold font-poppins text-stone-950 truncate">₹0</span>
+                    <span className="text-xl font-bold font-poppins text-stone-950 truncate">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(salesValue)}</span>
                     <span className="text-[10.5px] text-stone-400 font-medium font-poppins">--</span>
                   </div>
                   <p className="text-[10px] text-stone-400 font-poppins truncate">From AI chats</p>
@@ -1014,8 +1066,8 @@ export default function DashboardClient({ user, existingDomain }) {
                     </div>
                   </div>
                   <div className="flex items-baseline gap-1.5 flex-wrap">
-                    <span className="text-2xl font-bold font-poppins text-stone-950">0.8s</span>
-                    <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Fast</span>
+                    <span className="text-2xl font-bold font-poppins text-stone-950">&mdash;</span>
+                    <span className="text-[10.5px] text-[#0ca656] font-medium font-poppins">Unavailable</span>
                   </div>
                   <p className="text-[10px] text-stone-400 font-poppins truncate">Avg response time</p>
                 </div>
@@ -1034,7 +1086,7 @@ export default function DashboardClient({ user, existingDomain }) {
                     </span>
                     <span className="text-[10.5px] text-stone-500 font-medium font-poppins">Pages</span>
                   </div>
-                  <p className="text-[10px] text-stone-400 font-poppins truncate">Live vectors</p>
+                  <p className="text-[10px] text-stone-400 font-poppins truncate">Searchable knowledge</p>
                 </div>
 
               </div>
@@ -1046,7 +1098,7 @@ export default function DashboardClient({ user, existingDomain }) {
                     <div>
                       <h3 className="text-sm font-semibold text-stone-950">Chats &amp; Conversions Trend</h3>
                       <p className="text-xs text-stone-400">
-                        Daily conversations vs captured leads ({analyticsRange === "7d" ? "Last 7 days" : "Last 30 days"})
+                        Conversation activity ({analyticsRange === "7d" ? "Last 7 days" : "Last 30 days"})
                       </p>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-stone-600">
@@ -1058,28 +1110,18 @@ export default function DashboardClient({ user, existingDomain }) {
                   </div>
 
                   {(() => {
-                    const points =
-                      analyticsRange === "7d"
-                        ? [
-                            { label: "Mon", chats: 38 },
-                            { label: "Tue", chats: 54 },
-                            { label: "Wed", chats: 47 },
-                            { label: "Thu", chats: 72 },
-                            { label: "Fri", chats: 65 },
-                            { label: "Sat", chats: 42 },
-                            { label: "Sun", chats: 59 },
-                          ]
-                        : [
-                            { label: "W1", chats: 45 },
-                            { label: "W2", chats: 62 },
-                            { label: "W3", chats: 58 },
-                            { label: "W4", chats: 84 },
-                          ];
+                    const buckets = rangeDays === 7 ? 7 : 4;
+                    const interval = rangeDays / buckets;
+                    const points = Array.from({ length: buckets }, (_, index) => {
+                      const from = rangeStart + index * interval * 86400000;
+                      const to = from + interval * 86400000;
+                      return { label: rangeDays === 7 ? new Date(to).toLocaleDateString("en-IN", { weekday: "short" }) : `W${index + 1}`, chats: rangeConversations.filter(row => Date.parse(row.updated_at) >= from && Date.parse(row.updated_at) < to).length };
+                    });
                     const w = 400;
                     const h = 130;
                     const padX = 16;
                     const padY = 14;
-                    const maxVal = 90;
+                    const maxVal = Math.max(1, ...points.map(point => point.chats));
                     const stepX = (w - padX * 2) / Math.max(points.length - 1, 1);
                     const toY = (val) => h - padY - (val / maxVal) * (h - padY * 2);
                     const coords = points.map((p, i) => [padX + i * stepX, toY(p.chats)]);
@@ -1151,12 +1193,7 @@ export default function DashboardClient({ user, existingDomain }) {
                   </div>
 
                   <div className="space-y-3 pt-1">
-                    {[
-                      { topic: "Pricing & Plans", pct: 42 },
-                      { topic: "Shipping & Delivery", pct: 28 },
-                      { topic: "Returns & Warranty", pct: 18 },
-                      { topic: "Bulk & Custom Orders", pct: 12 },
-                    ].map((item) => (
+                    {Object.entries(rangeConversations.reduce((counts, row) => { const label = row.intent_label || "General inquiry"; counts[label] = (counts[label] || 0) + 1; return counts; }, {})).map(([topic, count]) => ({ topic, pct: Math.round(count * 100 / rangeConversations.length) })).map((item) => (
                       <div key={item.topic} className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-medium text-stone-800">{item.topic}</span>
@@ -1193,21 +1230,7 @@ export default function DashboardClient({ user, existingDomain }) {
                   </div>
 
                   <div className="space-y-2.5">
-                    {[
-                      { q: "Do you offer COD on orders above ₹2,000?", hits: "14x asked" },
-                      { q: "What is the warranty replacement process?", hits: "9x asked" },
-                      { q: "Can I get a GST invoice for bulk orders?", hits: "6x asked" },
-                    ].map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-3 rounded-lg bg-stone-50 border border-stone-200/70 flex items-center justify-between gap-3"
-                      >
-                        <span className="text-xs text-stone-800 font-medium truncate">{item.q}</span>
-                        <span className="text-[10.5px] font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md shrink-0">
-                          {item.hits}
-                        </span>
-                      </div>
-                    ))}
+                    <p className="text-xs text-stone-500">No unanswered-question tracking data available.</p>
                   </div>
                 </div>
 
@@ -1228,11 +1251,8 @@ export default function DashboardClient({ user, existingDomain }) {
                   </div>
 
                   <div className="space-y-2.5">
-                    {[
-                      { visitor: "Visitor #4821", msg: "Asked about shipping time to Mumbai", status: "Resolved" },
-                      { visitor: "rahul@designco.in", msg: "Requested enterprise pricing quote", status: "Lead" },
-                      { visitor: "Visitor #4819", msg: "Compared Pro vs Starter plan features", status: "Resolved" },
-                    ].map((chat, idx) => (
+                    {recentChats.length === 0 && <p className="text-xs text-stone-500">No recent conversations.</p>}
+                    {recentChats.map((chat, idx) => (
                       <div
                         key={idx}
                         className="p-3 rounded-lg bg-stone-50 border border-stone-200/70 flex items-center justify-between gap-3"
@@ -1403,7 +1423,7 @@ export default function DashboardClient({ user, existingDomain }) {
 
               {/* Animated Progress Bar */}
               <div className="w-full h-1.5 rounded-full bg-stone-100 overflow-hidden">
-                <div 
+                <div
                   className="h-full bg-[#0ca656] transition-all duration-500 rounded-full"
                   style={{ width: `${crawlProgress}%` }}
                 />
@@ -1442,7 +1462,7 @@ export default function DashboardClient({ user, existingDomain }) {
         {isPlaygroundOpen && (
           <div className="fixed inset-0 z-50 flex justify-end items-end sm:items-center p-0 sm:p-6 bg-stone-950/40 backdrop-blur-xs font-poppins">
             {/* Backdrop click to close */}
-            <div 
+            <div
               className="absolute inset-0"
               onClick={() => setIsPlaygroundOpen(false)}
             />

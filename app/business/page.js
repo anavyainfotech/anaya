@@ -31,7 +31,7 @@ export default function BusinessPage() {
             </h1>
 
             <p className="mt-4 text-stone-600 text-base sm:text-lg lg:text-xl font-sans max-w-xl font-normal leading-relaxed">
-              Anaya handles enterprise discovery, qualifies prospect budget and authority, and schedules confirmed sales calls directly on your team's calendar.
+              Anaya handles enterprise discovery, qualifies prospect budget and authority, and schedules confirmed sales calls directly on your team&apos;s calendar.
             </p>
 
             {/* URL input */}

@@ -16,10 +16,12 @@ import {
 } from "lucide-react";
 import AnayaLogo from "@/components/AnayaLogo";
 import ThoughtLine from "@/components/ThoughtLine";
+import { getBackend } from "@/lib/amplify/config";
 import { readCrawlResponse } from "@/lib/crawl-response";
 
 export default function ConnectWebsitePage() {
   const router = useRouter();
+  const [loadingAuth, setLoadingAuth] = useState(true);
   const [agentName, setAgentName] = useState("Anaya");
   const [agentColor, setAgentColor] = useState("#0ca656");
   const [websiteUrl, setWebsiteUrl] = useState("");
@@ -31,6 +33,22 @@ export default function ConnectWebsitePage() {
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifyStatus, setVerifyStatus] = useState(null); // { connected: boolean, message: string }
   const [activePlatform, setActivePlatform] = useState("html");
+
+  useEffect(() => {
+    async function checkAuth() {
+      try {
+        const { data } = await getBackend().auth.getSession();
+        if (!data.session?.user) {
+          router.push("/signup");
+          return;
+        }
+        setLoadingAuth(false);
+      } catch {
+        router.push("/signup");
+      }
+    }
+    checkAuth();
+  }, [router]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -46,6 +64,14 @@ export default function ConnectWebsitePage() {
     }, 0);
     return () => clearTimeout(timer);
   }, []);
+
+  if (loadingAuth) {
+    return (
+      <div className="min-h-screen bg-[#fafaf9] flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[#0ca656]" />
+      </div>
+    );
+  }
 
   const handleCrawlWebsite = async (e) => {
     if (e) e.preventDefault();
@@ -74,8 +100,11 @@ export default function ConnectWebsitePage() {
       }
       const finalData = await readCrawlResponse(res, text => setCrawlSteps(prev => [...prev, text]));
       if (!finalData.domain_id || !finalData.total_crawled) throw new Error("No indexed pages returned.");
-      setCrawlSteps(prev => [...prev, "Indexed " + finalData.total_crawled + " pages in the knowledge base."]);
+      setCrawlSteps(prev => [...prev, "Saved " + finalData.total_crawled + " searchable pages in the knowledge base."]);
 
+      const savedAgent = JSON.parse(localStorage.getItem("anaya_agent_config") || "{}");
+      const settings = await fetch("/api/widget-config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: finalData.domain, config: { name: agentName, color: agentColor, goal: savedAgent.goal || "sales" } }) });
+      if (!settings.ok) throw new Error("Website indexed, but agent settings could not be saved. Please retry.");
       setCrawlResult(finalData);
 
       if (typeof window !== "undefined") {
@@ -105,11 +134,11 @@ export default function ConnectWebsitePage() {
       : "https://anaya.amplify.app";
   const targetDomain = crawlResult?.domain || websiteUrl.trim() || "yourstore.com";
   const platformSnippets = {
-    html: `<!-- Paste before </body> in your HTML -->\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" defer></script>`,
-    shopify: `{% comment %} Paste above </body> in theme.liquid {% endcomment %}\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" defer></script>`,
-    wordpress: `<!-- Paste in WPCode > Footer -->\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" defer></script>`,
-    webflow: `<!-- Paste in Site Settings > Custom Code > Footer Code -->\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" defer></script>`,
-    nextjs: `import Script from "next/script";\n\n<Script\n  src="${currentHost}/widget.js"\n  data-domain="${targetDomain}"\n  strategy="afterInteractive"\n/>`,
+    html: `<!-- Paste before </body> in your HTML -->\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" data-agent-id="${crawlResult?.domain_id || ""}" defer></script>`,
+    shopify: `{% comment %} Paste above </body> in theme.liquid {% endcomment %}\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" data-agent-id="${crawlResult?.domain_id || ""}" defer></script>`,
+    wordpress: `<!-- Paste in WPCode > Footer -->\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" data-agent-id="${crawlResult?.domain_id || ""}" defer></script>`,
+    webflow: `<!-- Paste in Site Settings > Custom Code > Footer Code -->\n<script src="${currentHost}/widget.js" data-domain="${targetDomain}" data-agent-id="${crawlResult?.domain_id || ""}" defer></script>`,
+    nextjs: `import Script from "next/script";\n\n<Script\n  src="${currentHost}/widget.js"\n  data-domain="${targetDomain}" data-agent-id="${crawlResult?.domain_id || ""}"\n  strategy="afterInteractive"\n/>`,
   };
   const embedCodeSnippet = platformSnippets[activePlatform] || platformSnippets.html;
 
@@ -143,6 +172,14 @@ export default function ConnectWebsitePage() {
       setIsVerifying(false);
     }
   };
+
+  if (loadingAuth) {
+    return (
+      <div className="min-h-screen bg-[#fafaf9] flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[#0ca656]" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#fafaf9] p-2 flex font-sans selection:bg-[#0ca656] selection:text-white">
@@ -246,25 +283,6 @@ export default function ConnectWebsitePage() {
                 <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-700">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{crawlError}</span>
-                </div>
-              )}
-
-              {!isCrawling && (
-                <div className="text-center pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clean =
-                        websiteUrl.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "") ||
-                        "yourstore.com";
-                      setCrawlError("");
-                      setVerifyStatus(null);
-                      setCrawlResult({ success: true, domain: clean, total_crawled: 5, pages: [] });
-                    }}
-                    className="text-xs font-medium text-stone-500 hover:text-stone-900 underline underline-offset-4 transition-colors cursor-pointer"
-                  >
-                    Skip scan &amp; go to Embed Code →
-                  </button>
                 </div>
               )}
             </form>

@@ -8,6 +8,7 @@ import {
   Plus, 
   RefreshCw, 
   Trash2, 
+  Eye,
   ExternalLink, 
   Sparkles, 
   Check, 
@@ -36,9 +37,10 @@ async function fetchKnowledgePages(domain, signal) {
     id: p.id, title: p.title || p.url, url: p.url,
     type: p.url.startsWith("file://") ? "File" : p.url.includes("/faqs#") ? "FAQs" : p.url.includes("/note#") ? "Text" : "Website",
     charCount: (p.char_count || 0) + " chars",
-    vectorsCount: p.indexed ? 1 : 0, status: p.indexed ? "Indexed" : "Pending",
+    vectorsCount: p.indexed ? 1 : 0, status: p.indexed ? "Indexed" : "Keyword searchable",
     lastSynced: new Date(p.created_at).toLocaleString(),
-    summary: (p.markdown_content || "").slice(0, 150)
+    summary: (p.markdown_content || "").slice(0, 150),
+    markdown_content: p.markdown_content || ""
   }));
 }
 
@@ -86,6 +88,25 @@ export default function KnowledgeBaseView({
   // Loading & Crawler status during submit
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [crawlStepStatus, setCrawlStepStatus] = useState("");
+  const [previewPage, setPreviewPage] = useState(null);
+  const [isTestModalOpen, setIsTestModalOpen] = useState(false);
+  const [testQuery, setTestQuery] = useState("");
+
+  const testMatches = useMemo(() => {
+    const q = testQuery.trim().toLowerCase();
+    if (!q) return [];
+    const terms = q.split(/\s+/).filter(Boolean);
+    return pages
+      .map((p) => {
+        const text = `${p.title || ""} ${p.url || ""} ${p.markdown_content || ""}`.toLowerCase();
+        const score = terms.reduce((acc, t) => acc + (text.includes(t) ? 1 : 0), 0);
+        return { page: p, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((x) => x.page);
+  }, [testQuery, pages]);
 
   const handleMouseEnterDropdown = () => {
     if (dropdownTimeoutRef.current) clearTimeout(dropdownTimeoutRef.current);
@@ -135,27 +156,46 @@ export default function KnowledgeBaseView({
   const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
   // Handle File select & reading text
-  const handleFileUpload = (e) => {
+  const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     setFileError("");
-
-    // 1. Strict Size Limit Check
+    setFileName("");
+    setFileContent("");
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setFileError(`File size exceeds 5MB limit (${(file.size / (1024 * 1024)).toFixed(1)}MB). Please upload a smaller file.`);
+      setFileError("File size exceeds the 5MB limit.");
       e.target.value = "";
       return;
     }
-
-    setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const rawText = event.target?.result || "";
-      // Safety limit: cap preview to 30,000 characters
+    try {
+      let rawText;
+      if (/\.pdf$/i.test(file.name)) {
+        const pdfjs = await import("pdfjs-dist");
+        pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+        const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+        try {
+          const pages = [];
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            pages.push(content.items.map(item => item.str || "").join(" "));
+            if (pages.join("\n").length >= 30000) break;
+          }
+          rawText = pages.join("\n");
+        } finally { await pdf.destroy(); }
+      } else if (/\.docx$/i.test(file.name)) {
+        const mammoth = await import("mammoth/mammoth.browser");
+        rawText = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+      } else if (/\.(txt|md|json|csv)$/i.test(file.name)) {
+        rawText = await file.text();
+      } else throw new Error("Unsupported file format. Convert legacy DOC files to DOCX.");
+      if (!rawText?.trim()) throw new Error("No readable text found in this document.");
+      setFileName(file.name);
       setFileContent(rawText.slice(0, 30000));
-    };
-    reader.readAsText(file);
+    } catch (error) {
+      setFileError(error.message || "Could not read document");
+      e.target.value = "";
+    }
   };
 
   // Submit Handler for Crawler & Knowledge storage
@@ -188,7 +228,7 @@ export default function KnowledgeBaseView({
         payload.faqs = validFaqs;
       } else if (activeModalType === "text") {
         if (!textContent.trim()) return;
-        setCrawlStepStatus("Generating 768-d Gemini vectors...");
+        setCrawlStepStatus("Preparing searchable knowledge...");
         payload.title = textTitle.trim() || "Custom Knowledge Note";
         payload.content = textContent.trim();
       }
@@ -274,12 +314,22 @@ export default function KnowledgeBaseView({
           </div>
         </div>
 
-        {/* Right: Add Knowledge Hover Dropdown Button (Matching h-9 & rounded-md) */}
-        <div 
-          className="relative inline-block"
-          onMouseEnter={handleMouseEnterDropdown}
-          onMouseLeave={handleMouseLeaveDropdown}
-        >
+        {/* Right: Retrieval Test + Add Knowledge */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsTestModalOpen(true)}
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-md bg-white hover:bg-stone-50 text-stone-700 border border-stone-200/80 text-xs font-medium transition-colors shadow-2xs cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5 text-stone-500" />
+            <span>Retrieval Test</span>
+          </button>
+
+          <div
+            className="relative inline-block"
+            onMouseEnter={handleMouseEnterDropdown}
+            onMouseLeave={handleMouseLeaveDropdown}
+          >
           <button
             type="button"
             onClick={() => setIsDropdownOpen((prev) => !prev)}
@@ -350,6 +400,7 @@ export default function KnowledgeBaseView({
               </button>
             </div>
           )}
+        </div>
         </div>
       </div>
 
@@ -433,6 +484,14 @@ export default function KnowledgeBaseView({
               <div className="col-span-1 flex items-center justify-end gap-1">
                 <button
                   type="button"
+                  onClick={() => setPreviewPage(page)}
+                  title="Preview extracted content"
+                  className="p-1.5 rounded-md text-stone-400 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleDeletePage(page.id)}
                   title="Remove from knowledge base"
                   className="p-1.5 rounded-md text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
@@ -444,6 +503,111 @@ export default function KnowledgeBaseView({
           ))
         )}
       </div>
+
+      {/* RETRIEVAL TEST MODAL */}
+      {isTestModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/40 backdrop-blur-xs p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold text-stone-900">Retrieval Test</h3>
+                <p className="text-[11px] text-stone-500">Test which knowledge base pages match a customer question.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTestModalOpen(false)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-900 hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 overflow-y-auto">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={testQuery}
+                  onChange={(e) => setTestQuery(e.target.value)}
+                  placeholder="Ask a sample question (e.g. pricing, services, contact)..."
+                  autoFocus
+                  className="w-full h-9 px-3 rounded-lg border border-stone-200 text-xs text-stone-800 placeholder:text-stone-400 outline-hidden focus:border-stone-400"
+                />
+                {testQuery.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setTestQuery("")}
+                    className="text-[11px] text-stone-500 hover:text-stone-900 cursor-pointer shrink-0"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {testQuery.trim() && (
+                <div className="space-y-2 pt-1">
+                  {testMatches.length === 0 ? (
+                    <p className="text-xs text-stone-500">No matching pages found in current knowledge base.</p>
+                  ) : (
+                    testMatches.map((m) => (
+                      <div
+                        key={m.id}
+                        onClick={() => {
+                          setIsTestModalOpen(false);
+                          setPreviewPage(m);
+                        }}
+                        className="p-2.5 rounded-lg border border-stone-200/80 bg-stone-50/60 hover:bg-stone-100/70 cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-stone-900 truncate">{m.title}</span>
+                          <span className="text-[10px] font-mono text-[#0ca656] shrink-0">Match</span>
+                        </div>
+                        <p className="text-[11px] text-stone-500 truncate mt-0.5">{m.url}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONTENT PREVIEW MODAL */}
+      {previewPage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/40 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-stone-900 truncate">{previewPage.title}</h3>
+                <p className="text-[11px] font-mono text-stone-500 truncate">{previewPage.url}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPage(null)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-900 hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto text-xs text-stone-700 whitespace-pre-wrap font-mono leading-relaxed bg-stone-50/50">
+              {(() => {
+                const content = previewPage.markdown_content || "No extracted content available.";
+                const terms = testQuery.trim().split(/\s+/).filter(Boolean);
+                if (!terms.length) return content;
+                const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+                const regex = new RegExp(`(${escaped.join("|")})`, "gi");
+                return content.split(regex).map((part, idx) =>
+                  terms.some((t) => part.toLowerCase() === t.toLowerCase()) ? (
+                    <mark key={idx} className="bg-amber-200/90 text-stone-900 rounded px-0.5">
+                      {part}
+                    </mark>
+                  ) : (
+                    part
+                  )
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL 1: ADD WEBSITE (CRAWL URL & INTERNAL PAGES) */}
       {activeModalType === "website" && (
@@ -565,7 +729,7 @@ export default function KnowledgeBaseView({
               <div className="border-2 border-dashed border-stone-200 rounded-md p-6 text-center hover:border-stone-300 transition-colors relative">
                 <input
                   type="file"
-                  accept=".txt,.md,.json,.csv,.doc,.docx,.pdf"
+                  accept=".txt,.md,.json,.csv,.docx,.pdf"
                   onChange={handleFileUpload}
                   className="absolute inset-0 opacity-0 cursor-pointer"
                 />
@@ -576,7 +740,7 @@ export default function KnowledgeBaseView({
                   <p className="text-xs font-medium text-stone-800">
                     {fileName ? fileName : "Click or drag file to upload"}
                   </p>
-                  <p className="text-[11px] text-stone-400">Supported: TXT, MD, CSV, JSON, PDF (Max 5MB)</p>
+                  <p className="text-[11px] text-stone-400">Supported: TXT, MD, CSV, JSON, DOCX, PDF (Max 5MB)</p>
                 </div>
               </div>
 
@@ -617,7 +781,7 @@ export default function KnowledgeBaseView({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || !fileName}
+                  disabled={isSubmitting || !fileName || !fileContent.trim()}
                   className="h-9 px-4 rounded-md bg-[#0ca656] hover:bg-[#098b48] disabled:opacity-50 text-white text-xs font-medium transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
                 >
                   {isSubmitting ? (
