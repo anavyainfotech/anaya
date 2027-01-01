@@ -4,6 +4,7 @@ import { getServerUser } from "@/lib/amplify/server";
 import { resolveWidget } from "@/lib/widget-access";
 import { generateChatResponse } from "@/lib/gemini";
 import { retrieveKnowledge } from "@/lib/knowledge-search";
+import { retrievalQuestion, ruleBasedIntent } from "@/lib/intent";
 
 // CORS Headers to allow any website to chat with the AI server
 const corsHeaders = {
@@ -30,29 +31,6 @@ function extractLeadInfo(text = "") {
     phone: phoneMatch ? phoneMatch[0].trim() : null,
     email: emailMatch ? emailMatch[0].trim() : null,
   };
-}
-
-// Lightweight Customer Intent & Sentiment Detection
-function detectIntentAndSentiment(text = "") {
-  const lower = text.toLowerCase();
-
-  let intent = "browsing";
-  if (/(price|cost|buy|purchase|order|book|demo|discount|quote|plan|kitne|kharidna|rate)/i.test(lower)) {
-    intent = "high_intent_buying";
-  } else if (/(call|phone|whatsapp|email|human|agent|talk to|contact)/i.test(lower)) {
-    intent = "contact_request";
-  } else if (/(issue|problem|error|refund|cancel|broken|not working|help|complaint)/i.test(lower)) {
-    intent = "support";
-  }
-
-  let sentiment = "neutral";
-  if (/(thank|thanks|great|awesome|good|love|nice|helpful|best|badhiya|shukriya)/i.test(lower)) {
-    sentiment = "positive";
-  } else if (/(angry|bad|worst|useless|slow|scam|hate|terrible|frustrated|bekar|bakwas)/i.test(lower)) {
-    sentiment = "frustrated";
-  }
-
-  return { intent, sentiment };
 }
 
 export async function POST(request) {
@@ -107,16 +85,17 @@ export async function POST(request) {
     if (!preview && session_id) {
       const { rows } = await query("SELECT id FROM conversations WHERE domain_id = $1 AND session_id = $2 AND handling_mode = 'human' AND updated_at > NOW() - INTERVAL '7 days' LIMIT 1", [domain_id, activeSessionId]);
       if (rows[0]) {
-        const entry = { id: crypto.randomUUID(), sender: "customer", time: new Date().toISOString(), text: latestUserMessage };
-        await query("UPDATE conversations SET messages = COALESCE(messages, '[]'::jsonb) || $1::jsonb, last_message = $2, unread = true, updated_at = NOW() WHERE id = $3", [JSON.stringify([entry]), latestUserMessage, rows[0].id]);
-        return NextResponse.json({ session_id: activeSessionId, handlingMode: "human" }, { headers: corsHeaders });
+        const classification = ruleBasedIntent(messages);
+        const entry = { id: crypto.randomUUID(), sender: "customer", time: new Date().toISOString(), text: latestUserMessage, classification };
+        await query("UPDATE conversations SET messages = COALESCE(messages, '[]'::jsonb) || $1::jsonb, last_message = $2, unread = true, updated_at = NOW(), intent = $4, intent_label = $5 WHERE id = $3", [JSON.stringify([entry]), latestUserMessage, rows[0].id, classification.intentLevel, classification.intentLabel]);
+        return NextResponse.json({ session_id: activeSessionId, handlingMode: "human", ...classification }, { headers: corsHeaders });
       }
     }
 
     let retrieval = { documents: [], mode: "none", keywordMatches: 0, vectorMatches: 0 };
     const isQuickGreeting = /^(hi|hello|hey|namaste|hola|hii|heya|yo)[\s!.]*$/i.test(latestUserMessage.trim());
     if (!isQuickGreeting) {
-      retrieval = await retrieveKnowledge(domain_id, latestUserMessage);
+      retrieval = await retrieveKnowledge(domain_id, retrievalQuestion(messages));
     }
     const contextDocs = retrieval.documents;
 
@@ -171,7 +150,8 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
     }
 
     const aiReply = result.text;
-    if (preview) return NextResponse.json({ reply: aiReply, model: result.modelUsed, searchMode: retrieval.mode, matchedDocsCount: contextDocs.length, ...detectIntentAndSentiment(latestUserMessage) }, { headers: corsHeaders });
+    const classification = result.classification || ruleBasedIntent(messages);
+    if (preview) return NextResponse.json({ reply: aiReply, model: result.modelUsed, searchMode: retrieval.mode, matchedDocsCount: contextDocs.length, ...classification }, { headers: corsHeaders });
 
     // 5. LIVE MULTI-WEBSITE PERSISTENCE: Save Conversation & Extract Leads into Postgres
     let _dbDebug = { step: "init", hasDatabaseUrl: !!(process.env.AMPLIFY_BACKEND_BRANCH_ARN || process.env.AMPLIFY_BACKEND_URL || process.env.DATABASE_URL) };
@@ -187,7 +167,8 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
         id: `msg-${Date.now()}-${idx}`,
         sender: m.role === "user" ? "customer" : "ai",
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        text: m.content
+        text: m.content,
+        ...(idx === messages.length - 1 ? { classification } : {})
       }));
 
       // Append latest AI reply
@@ -227,6 +208,7 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
                customer_phone = $3,
                customer_email = $4,
                customer_name = $5,
+               intent = $7, intent_label = $8,
                unread = true,
                updated_at = NOW()
            WHERE id = $6 AND updated_at > NOW() - INTERVAL '7 days'
@@ -238,6 +220,8 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
             email || existingConv.customer_email,
             resolvedName,
             existingConv.id,
+            classification.intentLevel,
+            classification.intentLabel,
           ]
         );
         _dbDebug.step = "updateDone";
@@ -252,8 +236,8 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
         _dbDebug.step = "inserting";
         const { rows: insertedRows } = await query(
           `INSERT INTO conversations
-             (domain_id, domain_name, session_id, customer_name, customer_phone, customer_email, status, handling_mode, messages, last_message, unread, page_visited)
-           VALUES ($1, $2, $3, $4, $5, $6, 'active', 'ai', $7::jsonb, $8, true, $9)
+             (domain_id, domain_name, session_id, customer_name, customer_phone, customer_email, status, handling_mode, messages, last_message, unread, page_visited, intent, intent_label)
+           VALUES ($1, $2, $3, $4, $5, $6, 'active', 'ai', $7::jsonb, $8, true, $9, $10, $11)
            RETURNING *`,
           [
             domain_id || null,
@@ -265,6 +249,8 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
             JSON.stringify(formattedLog),
             aiReply,
             page_visited || `https://${cleanDomain}`,
+            classification.intentLevel,
+            classification.intentLabel,
           ]
         );
         _dbDebug.step = "insertDone";
@@ -301,14 +287,11 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
       return NextResponse.json({ error: "Could not save conversation" }, { status: 503, headers: corsHeaders });
     }
 
-    const { intent, sentiment } = detectIntentAndSentiment(latestUserMessage);
-
     return NextResponse.json({
       reply: aiReply,
       model: result.modelUsed,
       session_id: activeSessionId,
-      intent,
-      sentiment,
+      ...classification,
       matchedDocsCount: contextDocs.length,
       searchMode: retrieval.mode,
       keywordMatches: retrieval.keywordMatches,

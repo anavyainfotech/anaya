@@ -191,6 +191,9 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
             location: c.location || "Online Visitor"
           },
           status: c.status || "active",
+          intentLabel: c.intent_label || "General Inquiry",
+          intentLevel: c.intent || "medium",
+          classification: Array.isArray(c.messages) ? c.messages.findLast(message => message.sender === "customer")?.classification : null,
           handlingMode: c.handling_mode || "ai",
           channel: c.domain_name || "Website Widget",
           pageVisited: c.page_visited || `https://${connectedDomain || "store"}`,
@@ -341,6 +344,7 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
                       {lastMsg ? lastMsg.text : "No messages yet"}
                     </p>
 
+                    {c.intentLabel && <span className={`text-[10px] font-medium ${c.intentLevel === "high" ? "text-[#0ca656]" : "text-stone-500"}`}>{c.intentLabel}</span>}
                     {/* Unread indicator */}
                   </div>
                 </button>
@@ -805,6 +809,18 @@ export default function InboxView({ agentName = "Anaya", brandColor = "#0ca656",
                   <span className="text-stone-400">Status</span>
                   <span className="font-medium text-stone-700">{activeConv.status || "Active"}</span>
                 </div>
+                <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Intent</span>
+                  <span className="font-medium text-stone-700 text-right">{activeConv.intentLabel}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Intent level</span>
+                  <span className={`font-medium capitalize ${activeConv.intentLevel === "high" ? "text-[#0ca656]" : "text-stone-700"}`}>{activeConv.intentLevel}</span>
+                </div>
+                {activeConv.classification && <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
+                  <span className="text-stone-400">Sentiment</span>
+                  <span className="font-medium text-stone-700 capitalize">{activeConv.classification.sentiment}</span>
+                </div>}
                 <div className="flex justify-between py-1 border-b border-stone-100 text-[11px]">
                   <span className="text-stone-400">Messages</span>
                   <span className="font-mono text-stone-700">{activeConv.messages?.length || 0}</span>
