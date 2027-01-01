@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getServerUser } from "@/lib/amplify/server";
 import { resolveWidget } from "@/lib/widget-access";
-import { generateEmbedding, generateChatResponse } from "@/lib/gemini";
+import { generateChatResponse } from "@/lib/gemini";
+import { retrieveKnowledge } from "@/lib/knowledge-search";
 
 // CORS Headers to allow any website to chat with the AI server
 const corsHeaders = {
@@ -112,47 +113,12 @@ export async function POST(request) {
       }
     }
 
-    let contextDocs = [];
-
-    // 2. Semantic Search using pgvector if domain_id is provided
-    if (domain_id && latestUserMessage) {
-      const isQuickGreeting = /^(hi|hello|hey|namaste|hola|hii|heya|yo)[\s!.]*$/i.test(latestUserMessage.trim());
-
-      if (!isQuickGreeting) {
-        try {
-          const queryVector = await generateEmbedding(latestUserMessage, { timeoutMs: 7_000 });
-          if (queryVector) {
-            const vectorLiteral = `[${queryVector.join(",")}]`;
-            const { rows: matchedPages } = await query(
-              `SELECT title, url, markdown_content
-               FROM crawled_pages
-               WHERE domain_id = $1 AND embedding IS NOT NULL
-                 AND 1 - (embedding <=> $2::vector) > 0.35
-               ORDER BY embedding <=> $2::vector
-               LIMIT 3`,
-              [domain_id, vectorLiteral]
-            );
-            if (matchedPages?.length) {
-              contextDocs = matchedPages;
-            }
-          }
-        } catch (err) {
-          console.warn("Vector search failed, falling back:", err);
-        }
-      }
-
-      // Keyword retrieval also covers pages added while the embedding service is unavailable.
-      const { rows: keywordPages } = await query(
-        `SELECT title, url, markdown_content FROM crawled_pages
-         WHERE domain_id = $1
-         ORDER BY (SELECT count(*) FROM regexp_split_to_table(lower($2), '[^[:alnum:]]+') AS term
-           WHERE length(term) >= 3 AND position(term IN lower(COALESCE(title, '') || ' ' || COALESCE(markdown_content, ''))) > 0) DESC,
-           created_at DESC LIMIT 3`,
-        [domain_id, latestUserMessage]
-      );
-      const seen = new Set(contextDocs.map(doc => doc.url));
-      contextDocs = [...contextDocs, ...keywordPages.filter(doc => !seen.has(doc.url))].slice(0, 6);
+    let retrieval = { documents: [], mode: "none", keywordMatches: 0, vectorMatches: 0 };
+    const isQuickGreeting = /^(hi|hello|hey|namaste|hola|hii|heya|yo)[\s!.]*$/i.test(latestUserMessage.trim());
+    if (!isQuickGreeting) {
+      retrieval = await retrieveKnowledge(domain_id, latestUserMessage);
     }
+    const contextDocs = retrieval.documents;
 
     // 3. Universal Persona Engine (Goal-Aware)
     const configuredGoal = agentConfig?.goal || agentConfig?.selectedPersona;
@@ -205,7 +171,7 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
     }
 
     const aiReply = result.text;
-    if (preview) return NextResponse.json({ reply: aiReply, model: result.modelUsed, ...detectIntentAndSentiment(latestUserMessage) }, { headers: corsHeaders });
+    if (preview) return NextResponse.json({ reply: aiReply, model: result.modelUsed, searchMode: retrieval.mode, matchedDocsCount: contextDocs.length, ...detectIntentAndSentiment(latestUserMessage) }, { headers: corsHeaders });
 
     // 5. LIVE MULTI-WEBSITE PERSISTENCE: Save Conversation & Extract Leads into Postgres
     let _dbDebug = { step: "init", hasDatabaseUrl: !!(process.env.AMPLIFY_BACKEND_BRANCH_ARN || process.env.AMPLIFY_BACKEND_URL || process.env.DATABASE_URL) };
@@ -344,6 +310,9 @@ ${typeof agentConfig?.systemPrompt === "string" ? agentConfig.systemPrompt.slice
       intent,
       sentiment,
       matchedDocsCount: contextDocs.length,
+      searchMode: retrieval.mode,
+      keywordMatches: retrieval.keywordMatches,
+      vectorMatches: retrieval.vectorMatches,
     }, { headers: corsHeaders });
   } catch (error) {
     console.error("Chat API Error:", error);

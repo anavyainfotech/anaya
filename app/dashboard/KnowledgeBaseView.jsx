@@ -92,21 +92,25 @@ export default function KnowledgeBaseView({
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [testQuery, setTestQuery] = useState("");
 
-  const testMatches = useMemo(() => {
-    const q = testQuery.trim().toLowerCase();
-    if (!q) return [];
-    const terms = q.split(/\s+/).filter(Boolean);
-    return pages
-      .map((p) => {
-        const text = `${p.title || ""} ${p.url || ""} ${p.markdown_content || ""}`.toLowerCase();
-        const score = terms.reduce((acc, t) => acc + (text.includes(t) ? 1 : 0), 0);
-        return { page: p, score };
-      })
-      .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3)
-      .map((x) => x.page);
-  }, [testQuery, pages]);
+  const [testResult, setTestResult] = useState(null);
+  const [testLoading, setTestLoading] = useState(false);
+  const [testError, setTestError] = useState("");
+  const runRetrievalTest = async () => {
+    if (!testQuery.trim() || testLoading) return;
+    setTestLoading(true);
+    setTestError("");
+    setTestResult(null);
+    try {
+      const response = await fetch("/api/knowledge/search", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: connectedDomain, text: testQuery.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not search knowledge");
+      setTestResult(data);
+    } catch (error) { setTestError(error.message); }
+    finally { setTestLoading(false); }
+  };
 
   const handleMouseEnterDropdown = () => {
     if (dropdownTimeoutRef.current) clearTimeout(dropdownTimeoutRef.current);
@@ -526,7 +530,10 @@ export default function KnowledgeBaseView({
                 <input
                   type="text"
                   value={testQuery}
-                  onChange={(e) => setTestQuery(e.target.value)}
+                  onChange={(e) => { setTestQuery(e.target.value); setTestResult(null); setTestError(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") runRetrievalTest(); }}
+                  disabled={testLoading}
+                  maxLength={4000}
                   placeholder="Ask a sample question (e.g. pricing, services, contact)..."
                   autoFocus
                   className="w-full h-9 px-3 rounded-lg border border-stone-200 text-xs text-stone-800 placeholder:text-stone-400 outline-hidden focus:border-stone-400"
@@ -534,19 +541,25 @@ export default function KnowledgeBaseView({
                 {testQuery.trim() && (
                   <button
                     type="button"
-                    onClick={() => setTestQuery("")}
+                    onClick={() => { setTestQuery(""); setTestResult(null); setTestError(""); }}
+                    disabled={testLoading}
                     className="text-[11px] text-stone-500 hover:text-stone-900 cursor-pointer shrink-0"
                   >
                     Clear
                   </button>
                 )}
               </div>
-              {testQuery.trim() && (
+              <button type="button" onClick={runRetrievalTest} disabled={testLoading || !testQuery.trim()} className="h-9 px-4 rounded-md bg-[#0ca656] text-white text-xs disabled:opacity-50 cursor-pointer">
+                {testLoading ? "Searching..." : "Test retrieval"}
+              </button>
+              {testError && <p className="text-xs text-rose-600">{testError}</p>}
+              {testResult && (
                 <div className="space-y-2 pt-1">
-                  {testMatches.length === 0 ? (
+                  <p className="text-xs text-stone-500">Search mode: {testResult.mode === "hybrid" ? "Hybrid" : testResult.mode === "vector" ? "Vector" : testResult.mode === "keyword" ? "Keyword" : "No matches"} | {testResult.keywordMatches} keyword / {testResult.vectorMatches} vector matches</p>
+                  {testResult.documents.length === 0 ? (
                     <p className="text-xs text-stone-500">No matching pages found in current knowledge base.</p>
                   ) : (
-                    testMatches.map((m) => (
+                    testResult.documents.map((m) => (
                       <div
                         key={m.id}
                         onClick={() => {
